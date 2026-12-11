@@ -22,6 +22,15 @@ struct PocketLabApp: App {
                 .tabItem { Label("实验", systemImage: "waveform.path") }
                 NavigationStack {
                     if let device = model.selectedDevice {
+                        CreationsView(device: device, model: model)
+                            .id(device.descriptor.id)
+                    } else {
+                        ContentUnavailableView("先选择作品的设备", systemImage: "square.stack.3d.up", description: Text("前往设备页选择一个目标，然后组合触发事件和执行动作。"))
+                    }
+                }
+                .tabItem { Label("作品", systemImage: "square.stack.3d.up") }
+                NavigationStack {
+                    if let device = model.selectedDevice {
                         ConsoleView(device: device).id(device.descriptor.id)
                     } else {
                         ContentUnavailableView("尚无设备日志", systemImage: "terminal", description: Text("选择目标后，查看该设备自己的执行结果与日志。"))

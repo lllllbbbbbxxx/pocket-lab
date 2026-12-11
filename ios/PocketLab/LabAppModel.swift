@@ -9,7 +9,16 @@ final class LabAppModel {
 
     let registry: DeviceRegistry
     let executor: BlockExecutor
-    private(set) var selectedDeviceID: UUID?
+    let creationRunner: CreationRunner
+    private(set) var selectedDeviceID: UUID? {
+        didSet {
+            guard oldValue != selectedDeviceID else { return }
+            selectionRevision &+= 1
+            creationRunner.targetDidChange(to: selectedDeviceID)
+        }
+    }
+    private(set) var selectionRevision: UInt64 = 0
+    private(set) var isForeground = true
     private(set) var discoveryMode: DiscoveryMode?
     private(set) var discoveryState: ConnectionState = .idle
     private(set) var discoveredDevices: [DeviceDescriptor] = []
@@ -38,6 +47,7 @@ final class LabAppModel {
         let registry = DeviceRegistry()
         self.registry = registry
         executor = BlockExecutor(registry: registry)
+        creationRunner = CreationRunner(registry: registry, executor: executor)
         if ProcessInfo.processInfo.arguments.contains("--mock") { chooseMock() }
     }
 
@@ -160,6 +170,9 @@ final class LabAppModel {
     }
 
     func disconnectTarget(_ id: UUID) {
+        if creationRunner.definition?.targetID == id {
+            creationRunner.stop(reason: .connectionChanged)
+        }
         connecting[id]?.task.cancel()
         connecting[id] = nil
         (try? registry.adapter(for: id))?.disconnect()
@@ -167,6 +180,8 @@ final class LabAppModel {
     }
 
     func setForeground(_ foreground: Bool) {
+        isForeground = foreground
+        creationRunner.setForeground(foreground)
         if !foreground {
             stopScan()
             for attempt in connecting.values { attempt.task.cancel() }
