@@ -29,6 +29,8 @@
 
 核心新增四个源文件，未改旧 Session、Protocol、Transport、Models、MockTransport、CoreBluetoothTransport 或固件。独立代码复核和 iOS 集成测试继续进行，结果另记。
 
+独立复核后的核心修正：旧异步操作恢复时，日志收集使用当前 transport 代号，避免给新连接日志贴旧代号；换连接时清除旧操作错误，避免掩盖新的真实连接错误。只修改 `StickS3Adapter.swift`，相关架构/取消 **13 项复测 PASS，exit 0**；日志 `docs/evidence/device-architecture-review-13.log`。旧 22 项通信测试对应源码没有再改动。
+
 ## 真机边界
 
 修改后 iPhone App 的真实 BLE 回归：**NOT RUN**。已有 v0.1 历史真机证据保留，但不能当作本次修改后 App 已通过。MockEInkDevice 的测试只证明软件架构扩展，不证明任何真实墨水屏兼容性。

@@ -24,9 +24,13 @@ import Observation
         let tap = SourceCapturingTransport(inner: transport)
         tappedTransport = tap
         session = DeviceSession(transport: tap, automaticallyTick: automaticallyTick, now: now)
-        tap.beforeDisconnect = { [weak self] in self?.captureSessionHistory() }
+        tap.beforeDisconnect = { [weak self] in
+            self?.captureSessionHistory()
+            self?.operationError = nil
+        }
         tap.beforeConnect = { [weak self] generation in
             guard let self else { return }
+            self.operationError = nil
             self.sourceGeneration = generation
             self.captureSessionHistory()
         }
@@ -34,7 +38,7 @@ import Observation
             guard let self else { return }
             if let epoch = event.connectionGeneration, epoch != self.sourceGeneration { return }
             // The event's original epoch survives Session.clearLink incrementing its counter.
-            self.captureSessionHistory(epoch: event.connectionGeneration ?? self.sourceGeneration)
+            self.captureSessionHistory()
             self.resolveConnectionWaiter()
         }
         observeSession()
@@ -134,10 +138,10 @@ import Observation
                 output = .completed
             }
             try verifyCompletion(epoch)
-            captureSessionHistory(epoch: epoch)
+            captureSessionHistory()
             return output
         } catch {
-            captureSessionHistory(epoch: epoch)
+            captureSessionHistory()
             let failure = normalized(error)
             if generation == epoch { operationError = failure.localizedDescription }
             throw failure
@@ -186,10 +190,10 @@ import Observation
                 result = DeviceDiagnosticResult(text: "设备已确认亮度 \(value)")
             }
             try verifyCompletion(epoch)
-            captureSessionHistory(epoch: epoch)
+            captureSessionHistory()
             return result
         } catch {
-            captureSessionHistory(epoch: epoch)
+            captureSessionHistory()
             let failure = normalized(error)
             if generation == epoch { operationError = failure.localizedDescription }
             throw failure
@@ -264,8 +268,11 @@ import Observation
         events.append(SourcedDeviceEvent(source: source(epoch), event: event))
         if events.count > 300 { events.removeFirst(events.count - 300) }
     }
-    private func captureSessionHistory(epoch: UInt64? = nil) {
-        let origin = source(epoch ?? sourceGeneration)
+    private func captureSessionHistory() {
+        // A suspended older operation may resume after a new connection starts.
+        // Any still-uncollected Session history belongs to the tap's current epoch;
+        // history from the previous link was captured synchronously at disconnect.
+        let origin = source(sourceGeneration)
         for entry in session.logs where !seenLogs.contains(entry.id) {
             logs.append(SourcedDeviceLog(source: origin, entry: entry))
         }
