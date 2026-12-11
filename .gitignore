@@ -18,6 +18,8 @@ backups/
 docs/evidence/hardware-install-*/
 docs/evidence/stage-f-hardware-handoff.md
 docs/evidence/ui-screenshots-*/
+docs/evidence/*-attachments/
+docs/evidence/*.exit
 docs/evidence/*.png
 .env
 .env.*
