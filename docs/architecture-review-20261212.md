@@ -57,4 +57,27 @@ C++固件、冻结协议、BLE实现不动。未来真实墨水屏Adapter可以�
 
 ## 本轮调整边界
 
-保留原ProtocolTests、SessionTests、原UITests及冻结fixtures；新增独立架构测试及UI测试后先记录SHA。结果、修改文件和新增设备指南在完成实现后补充；真实设备回归与MockEInk验证分开记录。
+保留原ProtocolTests、SessionTests、原UITests及冻结fixtures；新增独立架构测试及UI测试后先记录SHA。真实设备回归与MockEInk验证分开记录。
+
+## 实际调整与文件责任
+
+建议图中的边界已落到以下文件；底层协议和固件没有改写。当前验证状态见 [本次实际结果](evidence/device-architecture-validation-20261212.md)。
+
+| 文件 | 实际变化与目的 |
+|---|---|
+| `packages/LabCore/Sources/LabCore/DeviceArchitecture.swift` | 新增可选显示/按键/加速度能力、显示子操作和参数限制、通用操作、明确错误、带设备ID/代号/模拟标记的事件及日志；`:143` 是 Adapter 边界 |
+| `packages/LabCore/Sources/LabCore/Blocks.swift` | 新增积木定义、`:65` 注册表和 `:79` 执行器；按显式目标 ID 调用，不按设备型号分支；当前积木执行位置只声明手机，未虚报设备端规则运行器 |
+| `packages/LabCore/Sources/LabCore/StickS3Adapter.swift` | 新增兼容适配层，独占原 Session，使用真实握手决定能力，将通用调用翻译为原指令；同步捕获来源并检查异步完成的连接代号 |
+| `packages/LabCore/Sources/LabCore/MockEInkAdapter.swift` | 新增独立虚拟后端和适配器；只有显示文字，UTF-8/黑白/刷新限制，确认刷新才成功，取消与忙碌有真实状态 |
+| `ios/PocketLab/LabAppModel.swift` | 改为注册表+选中 ID，负责具体 Adapter 的组装；扫描拥有独立 transport，发现/连接尝试有自己的 token；后台处理全部设备 |
+| `ios/PocketLab/PocketLabApp.swift` | 将通用目标与执行器注入页面；按设备 ID 隔离页面状态，不再把一个 Session 当整个 App 的中心 |
+| `ios/PocketLab/DeviceView.swift` | 增加已登记目标选择、虚拟墨水屏入口和能力明细。版本原始值仍在 `device.info` 日志中，页面不解析专有 JSON |
+| `ios/PocketLab/ExperimentsView.swift` | 按能力创建显示/按钮/运动区块；颜色/编码/字节/采样参数来自目标，统一文字积木驱动两类设备；状态等待实际确认 |
+| `ios/PocketLab/ConsoleView.swift` | 仅展示 Adapter 宣传的诊断动作，使用类型化请求，不拼接 StickS3 指令/JSON；日志属于明确目标 |
+| `ios/PocketLab/DevicePresentation.swift` | 复用目标名、真实/模拟提示、通用颜色/诊断名称；不引入第二套设备业务状态 |
+| `ios/PocketLab.xcodeproj/project.pbxproj` | 登记新增页面辅助文件和新 UI 测试；保留签名本机配置 |
+| `DeviceArchitectureTests.swift`、`DeviceCancellationTests.swift`、`DeviceArchitectureUITests.swift` | 增加 13 项核心和 4 项 UI 测试；保留旧测试。先提交文件指纹，再实现 |
+| `scripts/verify-fingerprints.py` | 原检查基础上增加两份架构冻结表，未删除旧检查 |
+| `AGENTS.md`、`docs/architecture.md`、`docs/adding-device.md`、`docs/code-reading-guide.md`、README与验收记录 | 保留原开发约束，固定长期原则、学习路线、接入步骤和真实证据边界 |
+
+未来购买电子墨水屏时，通常新增该设备的 Adapter、必要传输客户端，并在 `LabAppModel` 组装注册；若需新的发现方式/地址输入，还要在 `DeviceView` 增加入口。现有文字块、执行器、通用实验页及 StickS3 适配器不必修改。当前少量发现按钮是显式接线，未为此引入插件框架，也不宣称全 App 零修改。只有出现全新能力才扩展能力模型和相应交互。详见 [新设备接入指南](adding-device.md)。

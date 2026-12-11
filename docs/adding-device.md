@@ -8,7 +8,7 @@
 
 1. **设备适配器**：例如 `EInkAdapter`，实现 `DeviceAdapter`。给每台实物建立稳定且独立的 `DeviceDescriptor.id`；根据查询结果声明 `DeviceCapabilities`，只支持文字时按键和运动为 `nil`。适配器把 `displayText` 转为厂商指令，等实际刷新确认才返回成功。
 2. **必要的通信实现**：BLE 协议与 Pocket Lab v1 完全一致时才考虑复用现有传输；UUID、发现过程不同则独立实现。HTTP 设备可让 Adapter 拥有 HTTP 客户端，无需套用 StickS3 的 `device.info` 握手或 BLE 状态步骤。已有合适实现时不要重复写。
-3. **发现与构造入口**：在 App 的组装位置增加扫描/添加该设备并注册 Adapter 的代码。通用页面接到 Registry 里的设备后按能力生成可用操作。当前入口很少，不建立动态插件加载器；增加设备不向通用 BlockExecutor 塞入型号判断。
+3. **发现与构造入口**：在 `ios/PocketLab/LabAppModel.swift` 的组装位置增加扫描/添加该设备并注册 Adapter 的代码。若它需要新的发现方式或手动地址输入，还需在 `DeviceView.swift` 增加一个入口；目前这几个入口是显式按钮，不宣称新设备接入时整个 App 零修改。通用实验页面接到 Registry 里的设备后按能力生成可用操作。当前入口很少，不建立动态插件加载器；增加设备不向通用 BlockExecutor 塞入型号判断。
 4. **测试和证据**：先添加此设备的约束、失败、断线/取消与协议固定样本测试并固定 SHA，再写正式实现。软件验证完成后单独记录真机刷新、编码、功耗/内存和连接恢复结果。
 
 ## 通常不需要改的代码
