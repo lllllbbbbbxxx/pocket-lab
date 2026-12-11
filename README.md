@@ -1,10 +1,12 @@
 # Pocket Lab V0.2 作品预览
 
+<img src="docs/brand/pocketlab-logo-horizontal.png" alt="Pocket Lab" width="560">
+
 面向硬件初学者的 iPhone 原生随身创意实验室：Less coding. More tinkering.。设备提供不同的能力，手机用功能积木探索和组合。StickS3 是第一种真实设备，目前通过 BLE 显示文字、接收实体按钮和三轴加速度；独立的 Mock E-Ink 用于验证另一种能力组合。两种模拟设备都明确标识来源，便于不接硬件时学习和测试。
 
 **本分支新增可运行的单设备 When–Do 作品：选择按键 A → 显示 Hello，或组合“手机计数 +1 → 显示当前计数”。** 两者使用同一个执行器，复用原 BLE 协议，不增加固件命令。先读 [V0.2 作品指南](docs/creations-v02.md) 和 [实际验证记录](docs/evidence/v0.2-validation.md)。自动测试与真机结果分开记录，本分支不冒充新的真机稳定版。
 
-本次软件检查：核心 **51/51**、最终模拟器UI **10/10** 通过，冻结指纹一致；0.2.0/build2已完成真实iPhone安装。新作品的真实BLE及旧功能现场回归仍为 **NOT RUN**，启动与交接状态见验证记录。
+功能轮检查：核心 **51/51**、最终模拟器UI **10/10** 通过，冻结指纹一致。后续图标补充版0.2.0/build3已安装到真实iPhone，图标也已从设备回读确认；这次资源更新另做构建与图标检查，没有重复功能测试。新作品的真实BLE及旧功能现场回归仍为 **NOT RUN**，启动与交接状态见验证记录。
 
 已发布基线 `v0.1.0-ble-baseline` 的 H01、H02、H03 曾在真实 iPhone / StickS3 通过：历史连续采集148.348秒、1,468个样本、9.8956 Hz。见 [原版测试报告](docs/test-results.md)；这些历史结果不代替 V0.2 回归。原鼠标项目及完整Flash备份仍在本机保留，没有更改分区。
 
@@ -65,6 +67,7 @@ StickS3 是通用硬件终端：它执行基础指令，手机组合玩法、计
 
 ## 学习与真机交接
 
+- [App图标、高清Logo与设计提示词](docs/brand/README.md)。
 - [V0.2 作品指南与真机清单](docs/creations-v02.md)、[main 基线审查与最小范围](docs/v0.2-plan.md)、[V0.2 实际测试记录](docs/evidence/v0.2-validation.md)。
 - [初学者代码阅读指南](docs/code-reading-guide.md)：从发送 Hello、运动数据、断线重连三条路径开始。
 - [架构与长期原则](docs/architecture.md)、[本次实际代码审查](docs/architecture-review-20261212.md)与[协议 v1](specs/protocol-v1.md)。

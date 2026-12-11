@@ -1,0 +1,55 @@
+{
+  "input": {
+    "path": "ios/PocketLab/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+    "sha256": "017c32d5a3984845e28948eab89fb117c5bbc86ad40d2c7224a2fe6e76bd3815",
+    "width": 1024,
+    "height": 1024,
+    "space": "RGB",
+    "alpha": false,
+    "acceptance": [
+      "App asset compilation succeeds for simulator and signed device",
+      "Generated app contains Assets.car and CFBundleIcons AppIcon entry",
+      "Generated small icon remains readable",
+      "Existing frozen fingerprints unchanged"
+    ],
+    "verification_scope": "Resource integration only; do not rerun or modify 51 core/10 UI tests."
+  },
+  "builds": {
+    "simulator": {
+      "exit_code": 0,
+      "version": "0.2.0",
+      "build": "3",
+      "app_icon_name": "AppIcon",
+      "icon_files": [
+        "AppIcon60x60"
+      ],
+      "assets_car": true,
+      "warning_count": 1,
+      "error_count": 0
+    },
+    "device": {
+      "exit_code": 0,
+      "version": "0.2.0",
+      "build": "3",
+      "app_icon_name": "AppIcon",
+      "icon_files": [
+        "AppIcon60x60"
+      ],
+      "assets_car": true,
+      "warning_count": 1,
+      "error_count": 0
+    }
+  },
+  "device_signature_verification_exit": 0,
+  "small_icon_preview": "/tmp/pocketlab-icon-device-120.png",
+  "small_icon_visual_check": "PASS: pocket outline and lime module remain distinct at 120px; no accidental crop.",
+  "frozen_fingerprints": "PASS",
+  "functional_tests": "Not repeated: resource-only change, existing 51/10 results remain previous run evidence.",
+  "application_swift_and_firmware_unchanged": true,
+  "device_install_exit": 0,
+  "physical_device_icon_readback": {
+    "exit_code": 0,
+    "allow_placeholder": false,
+    "visual_check": "PASS: iPhone-generated icon matches the selected pocket and lime block motif."
+  }
+}
