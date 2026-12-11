@@ -3,35 +3,47 @@ import Charts
 import LabCore
 
 struct ExperimentsView: View {
-    let session: DeviceSession
-    let mock: MockTransport?
+    let device: any DeviceAdapter
+    let executor: BlockExecutor
     @State private var text = "Hello"
-    @State private var color = "white"
+    @State private var color: DisplayColor = .white
     @State private var screenStatus = "尚未发送"
     @State private var screenBusy = false
     @State private var screenFailed = false
+    @State private var buttonStatus: String?
     @State private var motionStatus = "尚未采集"
     @State private var motionBusy = false
     @State private var targetHz = 10
+    @State private var inputsConfigured = false
     @FocusState private var editingText: Bool
 
-    private let colors = [("white", "白色"), ("red", "红色"), ("green", "绿色"), ("blue", "蓝色"), ("yellow", "黄色")]
-    private var ready: Bool { session.state == .ready }
-
+    private var ready: Bool { device.state == .ready }
+    private var displayedText: String? {
+        for event in device.events.reversed() where event.source.deviceID == device.descriptor.id {
+            if case .displayRefreshed(let text) = event.event { return text }
+        }
+        return nil
+    }
+    private var buttonEvents: [(source: SourcedDeviceEvent, button: ButtonEvent)] {
+        device.events.compactMap { event in
+            guard event.source.deviceID == device.descriptor.id,
+                  case .buttonPressed(let button) = event.event else { return nil }
+            return (event, button)
+        }
+    }
 
     var body: some View {
-        List {
-            Section {
-                if mock != nil {
-                    Label("模拟实验 · 所有数据来自模拟设备", systemImage: "testtube.2")
-                        .foregroundStyle(.orange)
+        VStack(spacing: 0) {
+            TargetSummary(device: device)
+            List {
+                if !ready {
+                    Section { Text("在设备页连接当前目标后，即可开始实验。").foregroundStyle(.secondary) }
                 }
-                Text(session.state.label).font(.subheadline)
-                if !ready { Text("在设备页连接并完成握手后，即可开始实验。").foregroundStyle(.secondary) }
+                if let display = device.capabilities.display { screenSection(display) }
+                if let buttons = device.capabilities.buttons { buttonSection(buttons) }
+                if let acceleration = device.capabilities.acceleration { motionSection(acceleration) }
             }
-            screenSection
-            buttonSection
-            motionSection
+            .clipped()
         }
         .navigationTitle("硬件实验")
         .scrollDismissesKeyboard(.interactively)
@@ -41,168 +53,246 @@ struct ExperimentsView: View {
                 Button("完成") { editingText = false }
             }
         }
-        .onChange(of: session.state) { old, new in
+        .onAppear { configureInputs() }
+        .onChange(of: device.generation) { _, _ in
+            screenBusy = false
+            motionBusy = false
+            screenFailed = false
+            screenStatus = "连接已变化，请重新发送"
+            motionStatus = "连接已变化，采集不会自动恢复"
+        }
+        .onChange(of: device.state) { old, new in
+            if new == .ready { configureInputs() }
             if old == .ready && new != .ready {
                 motionStatus = "连接已中断，采集不会自动恢复"
-                if screenBusy { screenStatus = "连接中断，等待操作结束" }
-                else {
-                    screenStatus = "连接已中断，请重新连接后发送"
-                    screenFailed = false
-                }
+                screenStatus = "连接已中断，请重新连接后发送"
+                screenBusy = false
+                motionBusy = false
+                screenFailed = false
             }
         }
     }
 
-    private var screenSection: some View {
+    private func configureInputs() {
+        if let display = device.capabilities.display {
+            if !inputsConfigured || !display.supportedColors.contains(color) {
+                color = DisplayColor.allCases.first(where: { display.supportedColors.contains($0) }) ?? .white
+            }
+        }
+        if let acceleration = device.capabilities.acceleration,
+           !inputsConfigured || !(acceleration.minimumHz...acceleration.maximumHz).contains(targetHz) {
+            targetHz = acceleration.defaultHz
+        }
+        inputsConfigured = device.capabilities.display != nil || device.capabilities.acceleration != nil
+    }
+
+    private func screenSection(_ display: DisplayCapability) -> some View {
         Section {
-            TextField("输入 ASCII 文字", text: $text, axis: .vertical)
-                .lineLimit(2...5)
+            TextField(display.textEncoding == .ascii ? "输入 ASCII 文字" : "输入 UTF-8 文字", text: $text)
+                .frame(minHeight: 44)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .focused($editingText)
                 .accessibilityIdentifier("displayText")
-            Picker("文字颜色", selection: $color) {
-                ForEach(colors, id: \.0) { value, title in Text(title).tag(value) }
+            Menu {
+                ForEach(DisplayColor.allCases.filter { display.supportedColors.contains($0) }, id: \.self) { option in
+                    Button { color = option } label: {
+                        if color == option { Label(option.title, systemImage: "checkmark") }
+                        else { Text(option.title) }
+                    }
+                    .accessibilityIdentifier("textColorOption-\(option.rawValue)")
+                }
+            } label: {
+                HStack {
+                    Text("文字颜色").foregroundStyle(.primary)
+                    Spacer()
+                    Text(color.title)
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                }
+                .frame(minHeight: 32)
             }
+            .accessibilityIdentifier("textColorPicker")
             Button {
                 editingText = false
-                performScreen("文字") { try await session.sendText(text, color: color) }
+                performScreen(.displayText, input: .displayText(text: text, color: color), action: "文字")
             } label: {
                 Label("发送文字", systemImage: "paperplane")
             }
             .disabled(!ready || screenBusy || text.isEmpty)
             .accessibilityIdentifier("sendText")
-            Button("清屏") {
-                editingText = false
-                performScreen("清屏") { try await session.clearDisplay() }
+            if display.supportsClear {
+                Button("清屏") {
+                    editingText = false
+                    performScreen(.clearDisplay, input: .none, action: "清屏")
+                }
+                .disabled(!ready || screenBusy)
+                .accessibilityIdentifier("clearDisplay")
             }
-            .disabled(!ready || screenBusy)
-            .accessibilityIdentifier("clearDisplay")
             HStack(alignment: .top) {
                 if screenBusy { ProgressView() }
                 Text(screenStatus)
                     .foregroundStyle(screenFailed ? .red : .secondary)
                     .accessibilityIdentifier("screenStatus")
             }
+            if device.descriptor.isMock, let displayedText {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("虚拟屏幕 · 设备最近确认的内容").font(.caption).foregroundStyle(.secondary)
+                    Text(displayedText.isEmpty ? "（空屏）" : displayedText)
+                        .font(.body.monospaced())
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("设备已确认的虚拟屏幕内容")
+                .accessibilityValue(displayedText)
+                .accessibilityIdentifier("mockDisplayContent")
+            }
         } header: { Text("屏幕") } footer: {
-            Text("最多 160 个 ASCII 字节。第一版不保证中文显示；只有设备执行并回复，才显示确认成功。")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("最多 \(display.maximumTextBytes) 个 \(display.textEncoding == .ascii ? "ASCII" : "UTF-8") 字节。\(display.textEncoding == .ascii ? "第一版不保证中文显示。" : "支持多字节文字；实际显示取决于设备字体。")只有设备执行并回复，才显示确认成功。")
+                if display.refreshMode == .explicitRefresh {
+                    Text("发送后等待设备刷新确认；两次刷新至少间隔 \(display.minimumRefreshInterval.formatted()) 秒。")
+                }
+            }
         }
     }
 
-    private var buttonSection: some View {
-        Section("按键") {
-            LabeledContent("收到事件", value: "\(session.buttonCount) 次")
+    private func buttonSection(_ capability: ButtonCapability) -> some View {
+        Section {
+            LabeledContent("收到事件", value: "\(device.buttonCount) 次")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("收到按键事件数")
-                .accessibilityValue("\(session.buttonCount)")
+                .accessibilityValue("\(device.buttonCount)")
                 .accessibilityIdentifier("buttonCount")
-            if let mock {
+            if device.canSimulateButtons {
                 HStack {
-                    Button("模拟按 A") { mock.emitButton("A") }
-                        .accessibilityIdentifier("mockButtonA")
-                    Spacer()
-                    Button("模拟按 B") { mock.emitButton("B") }
-                        .accessibilityIdentifier("mockButtonB")
+                    ForEach(capability.names, id: \.self) { name in
+                        Button("模拟按 \(name)") {
+                            do { try device.simulateButton(name) }
+                            catch { buttonStatus = "失败：\(error.localizedDescription)" }
+                        }
+                        .accessibilityIdentifier("mockButton\(name)")
+                        if name != capability.names.last { Spacer() }
+                    }
                 }
                 .buttonStyle(.bordered)
                 .disabled(!ready)
             } else {
-                Text("按下 StickS3 实体 A / B 按钮，手机会记录收到的事件。")
+                Text("按下设备的 \(capability.names.joined(separator: " / ")) 按钮，手机会记录收到的事件。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(Array(session.buttonEvents.suffix(5).reversed())) { event in
+            if let buttonStatus { Text(buttonStatus).foregroundStyle(.red) }
+            ForEach(Array(buttonEvents.suffix(5).reversed()), id: \.source.id) { item in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("按键 \(event.button) · #\(event.sequence)").font(.subheadline)
-                    Text("手机收到：\(event.receivedAt.formatted(date: .omitted, time: .standard))")
-                    Text("设备开机计时：\(event.deviceMilliseconds) ms")
+                    Text("按键 \(item.button.button) · #\(item.button.sequence)").font(.subheadline)
+                    Text("手机收到：\(item.button.receivedAt.formatted(date: .omitted, time: .standard))")
+                    Text("设备开机计时：\(item.button.deviceMilliseconds) ms")
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
+        } header: { Text("按键").accessibilityIdentifier("buttonSection") }
+        .task(id: ready) {
+            guard ready else { return }
+            _ = try? await executor.execute(.buttonEvents, targetID: device.descriptor.id)
         }
     }
 
-    private var motionSection: some View {
-        Section {
-            Stepper("目标采样率：\(targetHz) Hz", value: $targetHz, in: 1...20)
-                .disabled(session.isStreaming || motionBusy)
-            Button(session.isStreaming ? "停止采集" : "开始采集") {
-                motionBusy = true
-                motionStatus = session.isStreaming ? "正在停止…" : "正在请求采集…"
-                Task { @MainActor in
-                    defer { motionBusy = false }
-                    do {
-                        if session.isStreaming {
-                            try await session.stopIMU()
-                            motionStatus = "采集已停止"
-                        } else {
-                            try await session.startIMU(hz: targetHz)
-                            motionStatus = "设备已确认开始采集"
-                        }
-                    } catch { motionStatus = "失败：\(error.localizedDescription)" }
-                }
-            }
-            .disabled(!ready || motionBusy || session.info?.supports("imu.start") != true)
-            .accessibilityIdentifier("toggleIMU")
-            Text(motionStatus).font(.subheadline)
-                .accessibilityIdentifier("motionStatus")
+    private func motionSection(_ capability: AccelerationCapability) -> some View {
+        let motion = device.motion
+        return Section {
+            Stepper("目标采样率：\(targetHz) Hz", value: $targetHz, in: capability.minimumHz...capability.maximumHz)
+                .disabled(motion?.isStreaming == true || motionBusy)
+            Button(motion?.isStreaming == true ? "停止采集" : "开始采集") { performMotion() }
+                .disabled(!ready || motionBusy)
+                .accessibilityIdentifier("toggleIMU")
+            Text(motionStatus).font(.subheadline).accessibilityIdentifier("motionStatus")
             Chart {
-                ForEach(session.samples) { sample in
-                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度 (g)", sample.ax), series: .value("轴", "X"))
-                        .foregroundStyle(by: .value("轴", "X"))
-                        .symbol(by: .value("轴", "X"))
-                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度 (g)", sample.ay), series: .value("轴", "Y"))
-                        .foregroundStyle(by: .value("轴", "Y"))
-                        .symbol(by: .value("轴", "Y"))
-                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度 (g)", sample.az), series: .value("轴", "Z"))
-                        .foregroundStyle(by: .value("轴", "Z"))
-                        .symbol(by: .value("轴", "Z"))
+                ForEach(motion?.samples ?? []) { sample in
+                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度", sample.ax), series: .value("轴", "X"))
+                        .foregroundStyle(by: .value("轴", "X")).symbol(by: .value("轴", "X"))
+                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度", sample.ay), series: .value("轴", "Y"))
+                        .foregroundStyle(by: .value("轴", "Y")).symbol(by: .value("轴", "Y"))
+                    LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度", sample.az), series: .value("轴", "Z"))
+                        .foregroundStyle(by: .value("轴", "Z")).symbol(by: .value("轴", "Z"))
                 }
             }
             .chartForegroundStyleScale(["X": Color.red, "Y": Color.green, "Z": Color.blue])
-            .chartYAxisLabel("加速度 (g)")
+            .chartYAxisLabel("加速度 (\(capability.unit))")
             .frame(minHeight: 200)
             .accessibilityLabel("三轴加速度实时曲线")
-            .accessibilityValue("窗口内 \(session.samples.count) 个样本")
-            LabeledContent("当前窗口", value: "\(session.samples.count) / 120 点")
+            .accessibilityValue("窗口内 \(motion?.samples.count ?? 0) 个样本")
+            LabeledContent("当前窗口", value: "\(motion?.samples.count ?? 0) / 120 点")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("当前窗口样本数，上限120")
-                .accessibilityValue("\(session.samples.count)")
+                .accessibilityValue("\(motion?.samples.count ?? 0)")
                 .accessibilityIdentifier("sampleCount")
-            LabeledContent("累计收到", value: "\(session.totalSampleCount) 个样本")
-            LabeledContent("序号缺口", value: "\(session.missingSampleCount) 个")
-            LabeledContent("重复或乱序", value: "\(session.duplicateOrOutOfOrderSampleCount) 个")
-            LabeledContent("采集时长", value: session.samplingElapsed.formatted(.number.precision(.fractionLength(1))) + " s")
-            LabeledContent("实收频率（全程）", value: session.totalReceivedSampleRate.formatted(.number.precision(.fractionLength(1))) + " Hz")
-            LabeledContent("实收频率（窗口）", value: session.receivedSampleRate.formatted(.number.precision(.fractionLength(1))) + " Hz")
-            if session.experimentInterrupted {
-                Text("实验已中断，请连接设备后手动重新开始。 ").foregroundStyle(.red)
-            }
-            if let sample = session.samples.last {
-                Text("X \(sample.ax, specifier: "%.3f") · Y \(sample.ay, specifier: "%.3f") · Z \(sample.az, specifier: "%.3f") g")
+            LabeledContent("累计收到", value: "\(motion?.receivedCount ?? 0) 个样本")
+            LabeledContent("序号缺口", value: "\(motion?.missingCount ?? 0) 个")
+            LabeledContent("重复或乱序", value: "\(motion?.duplicateOrOutOfOrderCount ?? 0) 个")
+            LabeledContent("采集时长", value: (motion?.elapsed ?? 0).formatted(.number.precision(.fractionLength(1))) + " s")
+            LabeledContent("实收频率（全程）", value: (motion?.actualHz ?? 0).formatted(.number.precision(.fractionLength(1))) + " Hz")
+            LabeledContent("实收频率（窗口）", value: windowRate(motion?.samples ?? []).formatted(.number.precision(.fractionLength(1))) + " Hz")
+            if motion?.interrupted == true { Text("实验已中断，请连接设备后手动重新开始。").foregroundStyle(.red) }
+            if let sample = motion?.samples.last {
+                Text("X \(sample.ax, specifier: "%.3f") · Y \(sample.ay, specifier: "%.3f") · Z \(sample.az, specifier: "%.3f") \(capability.unit)")
                     .font(.caption.monospacedDigit())
                 Text("设备时间：\(sample.deviceMilliseconds) ms · 序号：\(sample.sequence)")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("手机收到：\(sample.receivedAt.formatted(date: .omitted, time: .standard))")
                     .font(.caption).foregroundStyle(.secondary)
             }
-        } header: { Text("运动") } footer: {
-            Text("曲线只使用实际收到的样本，最多保留 120 点。设备时间是开机后的计时，与手机接收时刻不同；g 为重力加速度单位。")
+        } header: { Text("运动").accessibilityIdentifier("motionSection") } footer: {
+            Text("曲线只使用当前目标实际收到的样本，最多保留 120 点。设备开机计时与手机接收时刻不同。")
         }
     }
 
-    /// UI 成功状态必须等待 Session 按请求 ID 匹配设备 response。
-    private func performScreen(_ action: String, operation: @escaping @MainActor () async throws -> Void) {
+    private func windowRate(_ samples: [IMUSample]) -> Double {
+        guard let first = samples.first, let last = samples.last, samples.count > 1,
+              last.receivedMonotonic > first.receivedMonotonic else { return 0 }
+        return Double(samples.count - 1) / (last.receivedMonotonic - first.receivedMonotonic)
+    }
+
+    /// 每次调用固定目标、连接代号和输入；await 后不重新读取全局选择。
+    private func performScreen(_ block: BlockID, input: BlockInput, action: String) {
+        let target = device
+        let targetID = target.descriptor.id
+        let generation = target.generation
         screenBusy = true
         screenFailed = false
         screenStatus = "发送中，等待设备确认…"
         Task { @MainActor in
-            defer { screenBusy = false }
+            defer { if target.generation == generation { screenBusy = false } }
+            guard !Task.isCancelled, target.generation == generation else { return }
             do {
-                try await operation()
-                screenStatus = "设备已确认：\(action)成功" + (mock != nil ? "（模拟）" : "")
+                let result = try await executor.execute(block, targetID: targetID, input: input)
+                guard result.targetID == targetID, target.generation == generation else { return }
+                screenStatus = "设备已确认：\(action)成功" + (target.descriptor.isMock ? "（模拟）" : "")
             } catch {
+                guard target.generation == generation else { return }
                 screenFailed = true
                 screenStatus = "失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func performMotion() {
+        let target = device
+        let targetID = target.descriptor.id
+        let generation = target.generation
+        let stopping = target.motion?.isStreaming == true
+        let rate = targetHz
+        motionBusy = true
+        motionStatus = stopping ? "正在停止…" : "正在请求采集…"
+        Task { @MainActor in
+            defer { if target.generation == generation { motionBusy = false } }
+            guard !Task.isCancelled, target.generation == generation else { return }
+            do {
+                let result = try await executor.execute(stopping ? .stopAcceleration : .startAcceleration,
+                                                        targetID: targetID, input: stopping ? .none : .sampleRate(rate))
+                guard result.targetID == targetID, target.generation == generation else { return }
+                motionStatus = stopping ? "采集已停止" : "设备已确认开始采集"
+            } catch {
+                guard target.generation == generation else { return }
+                motionStatus = "失败：\(error.localizedDescription)"
             }
         }
     }
