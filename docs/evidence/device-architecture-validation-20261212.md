@@ -16,6 +16,19 @@
 
 新增核心测试与 UI 测试先于生产实现创建，冻结表为 `specs/DEVICE-ARCHITECTURE-FROZEN.sha256`。后续阶段结果追加到本文件，不覆盖旧失败记录。
 
+独立审查补充了 M07 已要求但初版测试未直接覆盖的 `Task.cancel()` 与同设备并发 busy：在新生产源文件落盘前新增 `DeviceCancellationTests.swift` 1 项，并以独立 `specs/DEVICE-CANCELLATION-FROZEN.sha256` 固定，commit `caca476`。没有修改、删除或放宽原 12 项新测试与旧测试；预期完整核心测试数为 35（旧 22 + 架构 12 + 取消 1）。
+
+## 核心适配阶段
+
+| 检查 | 实际结果 |
+|---|---|
+| 首次生产编译 | FAIL：一处 `Void` continuation 类型无法推断；修复生产代码显式类型，测试未改 |
+| 完整 Swift 核心测试 | PASS：35 项、0 失败，`swift test` exit 0；本机日志 `docs/evidence/device-architecture-core-35.log` |
+| 新设备扩展 | 同一个文字积木实际更新两个后端；三设备身份/状态/事件隔离；不同编码/颜色/字节与刷新限制；unsupported、busy、断开与 Task 取消均通过对应测试 |
+| 保护文件 | PASS：原契约11、架构冻结30、附加取消1、原工程26项指纹一致 |
+
+核心新增四个源文件，未改旧 Session、Protocol、Transport、Models、MockTransport、CoreBluetoothTransport 或固件。独立代码复核和 iOS 集成测试继续进行，结果另记。
+
 ## 真机边界
 
 修改后 iPhone App 的真实 BLE 回归：**NOT RUN**。已有 v0.1 历史真机证据保留，但不能当作本次修改后 App 已通过。MockEInkDevice 的测试只证明软件架构扩展，不证明任何真实墨水屏兼容性。
