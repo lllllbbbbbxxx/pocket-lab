@@ -1,0 +1,59 @@
+{
+  "total": 10,
+  "passed": 10,
+  "failed": 0,
+  "skipped": 0,
+  "duration_seconds": 898.499,
+  "tests": [
+    {
+      "name": "CreationUITests.testBuildHelloFromEmptyDraftFiltersButtonAndStops",
+      "result": "passed",
+      "duration_seconds": 193.068
+    },
+    {
+      "name": "CreationUITests.testCounterUsesOrderedIncrementAndSharedDisplayAction",
+      "result": "passed",
+      "duration_seconds": 133.041
+    },
+    {
+      "name": "CreationUITests.testSwitchingToEInkStopsOldCreationAndAllowsOnlyManualTrigger",
+      "result": "passed",
+      "duration_seconds": 188.465
+    },
+    {
+      "name": "CreationUITests.testTimeoutFailsWithoutSuccessOrReplayAfterReconnect",
+      "result": "passed",
+      "duration_seconds": 149.556
+    },
+    {
+      "name": "DeviceArchitectureUITests.testEInkAcceptsChineseAndOffersOnlyBlackAndWhite",
+      "result": "passed",
+      "duration_seconds": 23.984
+    },
+    {
+      "name": "DeviceArchitectureUITests.testEInkDoesNotExposeUnsupportedControlsAnywhereInLists",
+      "result": "passed",
+      "duration_seconds": 55.018
+    },
+    {
+      "name": "DeviceArchitectureUITests.testEInkUsesSharedTextActionAndDisplaysExecutedHello",
+      "result": "passed",
+      "duration_seconds": 20.81
+    },
+    {
+      "name": "DeviceArchitectureUITests.testSwitchingTargetsPreservesStickStateAndIsolatesEInkResult",
+      "result": "passed",
+      "duration_seconds": 58.743
+    },
+    {
+      "name": "PocketLabUITests.testT01T05T11T12T13T14MockEndToEnd",
+      "result": "passed",
+      "duration_seconds": 60.865
+    },
+    {
+      "name": "PocketLabUITests.testT06NoDeviceResponseShowsFailure",
+      "result": "passed",
+      "duration_seconds": 14.947
+    }
+  ]
+}
