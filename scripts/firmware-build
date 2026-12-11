@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Compile only. Every invocation keeps its complete output and resource report."""
+from pathlib import Path
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+
+lab = Path(__file__).resolve().parents[1]
+root = lab.parent
+project = lab / "firmware/sticks3"
+evidence = lab / "docs/evidence"
+evidence.mkdir(parents=True, exist_ok=True)
+stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+prefix = evidence / ("firmware-build-" + stamp)
+pio = root / ".venv/bin/pio"
+if not pio.exists():
+    found = shutil.which("pio")
+    if not found:
+        raise SystemExit("PlatformIO missing; see docs/firmware-install.md")
+    pio = Path(found)
+
+# Reuse exact pinned library checkouts without touching the old project outputs.
+target_libs = project / ".pio/libdeps/pocketlab-sticks3"
+for name in ("M5Unified", "M5PM1", "M5GFX"):
+    cached = root / ".pio/libdeps/m5stack-sticks3" / name
+    target = target_libs / name
+    if cached.is_dir() and not target.exists():
+        target_libs.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(cached, target)
+
+environment = os.environ.copy()
+environment.setdefault("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+environment.setdefault("REQUESTS_CA_BUNDLE", environment["SSL_CERT_FILE"])
+environment.setdefault("PLATFORMIO_SETTING_ENABLE_TELEMETRY", "no")
+environment.setdefault("PLATFORMIO_DISABLE_UPGRADE_CHECK", "true")
+command = [str(pio), "run", "--project-dir", str(project)]
+source_hashes = {}
+for folder in (project / "src", project / "include"):
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            source_hashes[str(path.relative_to(lab))] = hashlib.sha256(path.read_bytes()).hexdigest()
+source_hashes["firmware/sticks3/platformio.ini"] = hashlib.sha256((project / "platformio.ini").read_bytes()).hexdigest()
+with prefix.with_suffix(".log").open("w") as log:
+    log.write("COMMAND " + json.dumps(command) + "\n")
+    log.flush()
+    process = subprocess.Popen(command, cwd=project, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = []
+    for line in process.stdout:
+        lines.append(line)
+        log.write(line)
+        log.flush()
+        print(line, end="", flush=True)
+    process.wait()
+    output = "".join(lines)
+    log.write("\nEXIT_CODE=" + str(process.returncode) + "\n")
+def usage(kind):
+    match = re.search(kind + r":.*?used\s+(\d+)\s+bytes\s+from\s+(\d+)\s+bytes", output)
+    if not match:
+        return None
+    used, capacity = map(int, match.groups())
+    return {"used_bytes": used, "capacity_bytes": capacity, "remaining_bytes": capacity - used}
+
+report = {"timestamp": stamp, "command": command, "exit_code": process.returncode, "source_sha256": source_hashes,
+          "flash": usage("Flash"), "static_ram": usage("RAM"), "application_partition_bytes": None,
+          "partition_source": "Actual .pio/build/pocketlab-sticks3/partitions.bin (decoded below on successful build)",
+          "runtime_heap": "NOT RUN: no firmware uploaded or physical device opened", "hardware_tests": "NOT RUN"}
+if process.returncode == 0:
+    binary = project / ".pio/build/pocketlab-sticks3/firmware.bin"
+    report["binary_bytes"] = binary.stat().st_size
+    report["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
+    partition_bytes = binary.with_name("partitions.bin").read_bytes()
+    report["partitions_sha256"] = hashlib.sha256(partition_bytes).hexdigest()
+    report["partitions"] = []
+    for offset in range(0, len(partition_bytes) - 31, 32):
+        magic, kind, subtype, address, capacity, raw_name, flags = struct.unpack("<HBBII16sI", partition_bytes[offset:offset + 32])
+        if magic != 0x50AA:
+            break
+        name = raw_name.rstrip(b"\0").decode("ascii")
+        report["partitions"].append({"name": name, "type": kind, "subtype": subtype, "offset": address, "size_bytes": capacity})
+        if name == "app0" and kind == 0:
+            report["application_partition_bytes"] = capacity
+    capacity = report["application_partition_bytes"]
+    if capacity is None:
+        raise RuntimeError("Built partition table has no app0; do not flash")
+    report["application_binary_remaining_bytes"] = capacity - report["binary_bytes"]
+    report["application_linked_flash_remaining_bytes"] = capacity - report["flash"]["used_bytes"] if report["flash"] else None
+    tool = root / ".pio-core/packages/toolchain-xtensa-esp32s3/bin/xtensa-esp32s3-elf-size"
+    if tool.exists():
+        sections = subprocess.run([str(tool), "-A", str(binary.with_suffix(".elf"))], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        prefix.with_suffix(".sections.txt").write_text(sections.stdout + "\nEXIT_CODE=" + str(sections.returncode) + "\n")
+prefix.with_suffix(".json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+print("RESOURCE_REPORT=" + str(prefix.with_suffix(".json")))
+print(json.dumps({key: report[key] for key in ("exit_code", "flash", "static_ram", "application_partition_bytes", "runtime_heap")}, indent=2))
+sys.exit(process.returncode)

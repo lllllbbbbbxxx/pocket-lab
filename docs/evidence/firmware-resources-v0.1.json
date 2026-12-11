@@ -1,0 +1,73 @@
+{
+  "timestamp": "20261211-195112-740179",
+  "exit_code": 0,
+  "source_sha256": {
+    "firmware/sticks3/src/LabProtocol.cpp": "4fcdfed8449aab4fd3c4d05c0dfc681138b55404c1561d9968b40a15696ae79e",
+    "firmware/sticks3/src/main.cpp": "9e64e517f4e4cc079d77e1a1dd5c18070015c716e5ad3d31cecd7fb5ba9ebdfd",
+    "firmware/sticks3/include/LabProtocol.h": "861740055052b2fef2f4ccba7f639336ecfd7b6187daf411887edf431cc97acc",
+    "firmware/sticks3/platformio.ini": "0f0d1d6701531d3edbd186b0a8376b0ba4f603bafa51f9bece5a991b4837bd6a"
+  },
+  "flash": {
+    "used_bytes": 1209357,
+    "capacity_bytes": 3342336,
+    "remaining_bytes": 2132979
+  },
+  "static_ram": {
+    "used_bytes": 62344,
+    "capacity_bytes": 327680,
+    "remaining_bytes": 265336
+  },
+  "application_partition_bytes": 3342336,
+  "partition_source": "Actual .pio/build/pocketlab-sticks3/partitions.bin (decoded below on successful build)",
+  "runtime_heap": "NOT RUN: no firmware uploaded or physical device opened",
+  "hardware_tests": "NOT RUN",
+  "binary_bytes": 1209728,
+  "binary_sha256": "07a891e90ab4486ae129c3e7a6fa91638f5005ae025ca541bae4253fed9df728",
+  "partitions_sha256": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+  "partitions": [
+    {
+      "name": "nvs",
+      "type": 1,
+      "subtype": 2,
+      "offset": 36864,
+      "size_bytes": 20480
+    },
+    {
+      "name": "otadata",
+      "type": 1,
+      "subtype": 0,
+      "offset": 57344,
+      "size_bytes": 8192
+    },
+    {
+      "name": "app0",
+      "type": 0,
+      "subtype": 16,
+      "offset": 65536,
+      "size_bytes": 3342336
+    },
+    {
+      "name": "app1",
+      "type": 0,
+      "subtype": 17,
+      "offset": 3407872,
+      "size_bytes": 3342336
+    },
+    {
+      "name": "spiffs",
+      "type": 1,
+      "subtype": 130,
+      "offset": 6750208,
+      "size_bytes": 1572864
+    },
+    {
+      "name": "coredump",
+      "type": 1,
+      "subtype": 3,
+      "offset": 8323072,
+      "size_bytes": 65536
+    }
+  ],
+  "application_binary_remaining_bytes": 2132608,
+  "application_linked_flash_remaining_bytes": 2132979
+}

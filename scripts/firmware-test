@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+LAB_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$LAB_DIR/firmware/sticks3/.host-build"
+c++ -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+  -I"$LAB_DIR/firmware/sticks3/include" \
+  "$LAB_DIR/firmware/sticks3/src/LabProtocol.cpp" \
+  "$LAB_DIR/firmware/sticks3/test/protocol_test.cpp" \
+  -o "$LAB_DIR/firmware/sticks3/.host-build/protocol-test"
+exec "$LAB_DIR/firmware/sticks3/.host-build/protocol-test" "$LAB_DIR/specs/fixtures"

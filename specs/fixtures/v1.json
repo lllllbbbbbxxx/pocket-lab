@@ -1,0 +1,110 @@
+{
+  "format": "2-byte BE length + UTF-8 JSON",
+  "max_payload": 1024,
+  "cases": [
+    {
+      "name": "info",
+      "json": "{\"v\":1,\"type\":\"request\",\"id\":\"r0\",\"command\":\"device.info\",\"payload\":{}}",
+      "frame_hex": "00477b2276223a312c2274797065223a2272657175657374222c226964223a227230222c22636f6d6d616e64223a226465766963652e696e666f222c227061796c6f6164223a7b7d7d",
+      "semantic": {
+        "v": 1,
+        "type": "request",
+        "id": "r0",
+        "command": "device.info",
+        "payload": {}
+      }
+    },
+    {
+      "name": "hello",
+      "json": "{\"v\":1,\"type\":\"request\",\"id\":\"r1\",\"command\":\"display.text\",\"payload\":{\"text\":\"Hello\",\"color\":\"white\"}}",
+      "frame_hex": "00667b2276223a312c2274797065223a2272657175657374222c226964223a227231222c22636f6d6d616e64223a22646973706c61792e74657874222c227061796c6f6164223a7b2274657874223a2248656c6c6f222c22636f6c6f72223a227768697465227d7d",
+      "semantic": {
+        "v": 1,
+        "type": "request",
+        "id": "r1",
+        "command": "display.text",
+        "payload": {
+          "text": "Hello",
+          "color": "white"
+        }
+      }
+    },
+    {
+      "name": "ok",
+      "json": "{\"v\":1,\"type\":\"response\",\"id\":\"r1\",\"ok\":true,\"payload\":{}}",
+      "frame_hex": "003a7b2276223a312c2274797065223a22726573706f6e7365222c226964223a227231222c226f6b223a747275652c227061796c6f6164223a7b7d7d",
+      "semantic": {
+        "v": 1,
+        "type": "response",
+        "id": "r1",
+        "ok": true,
+        "payload": {}
+      }
+    },
+    {
+      "name": "imu",
+      "json": "{\"v\":1,\"type\":\"event\",\"event\":\"imu.sample\",\"seq\":42,\"device_ms\":1234,\"payload\":{\"ax\":0.02,\"ay\":0.01,\"az\":1.0,\"unit\":\"g\",\"stream\":\"r3\"}}",
+      "frame_hex": "00877b2276223a312c2274797065223a226576656e74222c226576656e74223a22696d752e73616d706c65222c22736571223a34322c226465766963655f6d73223a313233342c227061796c6f6164223a7b226178223a302e30322c226179223a302e30312c22617a223a312e302c22756e6974223a2267222c2273747265616d223a227233227d7d",
+      "semantic": {
+        "v": 1,
+        "type": "event",
+        "event": "imu.sample",
+        "seq": 42,
+        "device_ms": 1234,
+        "payload": {
+          "ax": 0.02,
+          "ay": 0.01,
+          "az": 1.0,
+          "unit": "g",
+          "stream": "r3"
+        }
+      }
+    },
+    {
+      "name": "utf8",
+      "json": "{\"v\":1,\"type\":\"request\",\"id\":\"u1\",\"command\":\"display.text\",\"payload\":{\"text\":\"你好 🌍\",\"color\":\"white\"}}",
+      "frame_hex": "006c7b2276223a312c2274797065223a2272657175657374222c226964223a227531222c22636f6d6d616e64223a22646973706c61792e74657874222c227061796c6f6164223a7b2274657874223a22e4bda0e5a5bd20f09f8c8d222c22636f6c6f72223a227768697465227d7d",
+      "semantic": {
+        "v": 1,
+        "type": "request",
+        "id": "u1",
+        "command": "display.text",
+        "payload": {
+          "text": "你好 🌍",
+          "color": "white"
+        }
+      }
+    },
+    {
+      "name": "error",
+      "json": "{\"v\":1,\"type\":\"response\",\"id\":\"bad\",\"ok\":false,\"error\":{\"code\":\"unsupported_command\",\"message\":\"unknown command\"},\"payload\":{}}",
+      "frame_hex": "007f7b2276223a312c2274797065223a22726573706f6e7365222c226964223a22626164222c226f6b223a66616c73652c226572726f72223a7b22636f6465223a22756e737570706f727465645f636f6d6d616e64222c226d657373616765223a22756e6b6e6f776e20636f6d6d616e64227d2c227061796c6f6164223a7b7d7d",
+      "semantic": {
+        "v": 1,
+        "type": "response",
+        "id": "bad",
+        "ok": false,
+        "error": {
+          "code": "unsupported_command",
+          "message": "unknown command"
+        },
+        "payload": {}
+      }
+    },
+    {
+      "name": "button",
+      "json": "{\"v\":1,\"type\":\"event\",\"event\":\"button.pressed\",\"seq\":1,\"device_ms\":99,\"payload\":{\"button\":\"A\"}}",
+      "frame_hex": "005f7b2276223a312c2274797065223a226576656e74222c226576656e74223a22627574746f6e2e70726573736564222c22736571223a312c226465766963655f6d73223a39392c227061796c6f6164223a7b22627574746f6e223a2241227d7d",
+      "semantic": {
+        "v": 1,
+        "type": "event",
+        "event": "button.pressed",
+        "seq": 1,
+        "device_ms": 99,
+        "payload": {
+          "button": "A"
+        }
+      }
+    }
+  ]
+}

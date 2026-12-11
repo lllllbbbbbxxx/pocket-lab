@@ -1,0 +1,6 @@
+{
+  ".pio/build/m5stack-sticks3/partitions.bin": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+  "PocketLab/firmware/sticks3/.pio/build/pocketlab-sticks3/partitions.bin": "1d9cca96de0fe07ad7fc0648b9878ddecd9ce565e38b589ad20fea698ed4c80c",
+  "same_partition_table": true,
+  "physical_device_written": false
+}

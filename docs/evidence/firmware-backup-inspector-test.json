@@ -1,0 +1,24 @@
+{
+  "kind": "synthetic local files only; no hardware",
+  "cases": [
+    {
+      "case": "erased_otadata",
+      "expected_exit": 0,
+      "actual_exit": 0,
+      "status": "LAYOUT_OK_DEFAULT_APP0"
+    },
+    {
+      "case": "nonempty_otadata",
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "status": "BLOCKED"
+    },
+    {
+      "case": "invalid_partition",
+      "expected_exit": 2,
+      "actual_exit": 2,
+      "status": "BLOCKED"
+    }
+  ],
+  "exit_code": 0
+}
