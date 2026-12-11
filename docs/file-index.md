@@ -71,7 +71,9 @@
 | `ios/PocketLab/LabAppModel.swift`、`PocketLabApp.swift` | 唯一运行器与选目标/前后台生命周期，新增作品入口 |
 | `ios/PocketLab.xcodeproj/project.pbxproj` | 新源文件、独立UI测试引用与App版本0.2.0/build2 |
 | `CreationTests.swift`、`CreationUITests.swift` | 独立新增作品用例，原35核心/6UI不改 |
+| `CreationReentrancyTests.swift`、`CreationObservationTests.swift` | 审查/回归发现问题后独立冻结：同步断开重入、只读导出不应产生空状态写入 |
 | `specs/creations-v02-*.md`、`specs/CREATIONS-V02-FROZEN.sha256` | 实现前固定接口、验收与实际测试指纹 |
+| `specs/CREATIONS-V02-REENTRANCY-FROZEN.sha256`、`specs/CREATIONS-V02-OBSERVATION-FROZEN.sha256` | 两个补充回归用例的实现前指纹，不改旧manifest和测试 |
 | `scripts/verify-fingerprints.py` | 纳入新指纹核验 |
 | `docs/v0.2-plan.md`、`docs/creations-v02.md`、`docs/evidence/v0.2-validation.md` | 基线审查、操作指南和真实测试记录 |
 | `AGENTS.md`、README、架构/阅读/安装/版本文档 | 说明作品边界、长期约束及本次交接 |

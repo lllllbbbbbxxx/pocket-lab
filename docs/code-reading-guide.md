@@ -69,6 +69,8 @@ Mock E-Ink 在第 2 步走自己的 `MockEInkAdapter` 和 `MockEInkDevice`，不
 
 然后读独立 `CreationTests.swift`：第 04 项验证通用组合、第 07 项验证部分失败、第 08 项在异步清理中停止/切换/取消、第 10/11 项验证队列与拥塞，第 14 项验证完整 350 个订阅事件。旧测试继续保留，可对比理解“既有通信正确”与“上层组合正确”是两种不同保证。
 
+再读两份很短的补充测试：`CreationReentrancyTests` 验证通知回调里主动断开后，连接过程不能继续宣布成功；`CreationObservationTests` 验证没有新事件时读取日志不会修改可观察历史，但真正的新按键仍会通知。即使向数组追加空数组，也可能触发SwiftUI观察更新；读页面数据的路径应避免这种多余写入。
+
 ## 三段适合亲自读的小代码
 
 第一段，在 `Protocol.swift / FrameDecoder.feed` 中看长度头：
