@@ -296,8 +296,12 @@ import Observation
             newEvents.append(SourcedDeviceEvent(id: value.id, source: origin, receivedAt: value.receivedAt, event: .acceleration(value)))
         }
         seenSamples = Set(session.samples.map(\.id))
-        events.append(contentsOf: newEvents)
-        if events.count > 300 { events.removeFirst(events.count - 300) }
+        // exportLogs can be read from a SwiftUI body. Even appending an empty
+        // array fires Observation, so a read with no new events must stay a read.
+        if !newEvents.isEmpty {
+            events.append(contentsOf: newEvents)
+            if events.count > 300 { events.removeFirst(events.count - 300) }
+        }
         // Mark every collected ID before notifying: a callback may disconnect and
         // synchronously re-enter this method. It must never see these IDs as new.
         publishConnectionIfChanged()

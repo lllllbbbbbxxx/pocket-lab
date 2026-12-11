@@ -10,6 +10,7 @@ checks = [(project, project / 'specs/FROZEN.sha256'),
           (project, project / 'specs/DEVICE-CANCELLATION-FROZEN.sha256'),
           (project, project / 'specs/CREATIONS-V02-FROZEN.sha256'),
           (project, project / 'specs/CREATIONS-V02-REENTRANCY-FROZEN.sha256'),
+          (project, project / 'specs/CREATIONS-V02-OBSERVATION-FROZEN.sha256'),
           (project.parent, project / 'docs/evidence/baseline.sha256')]
 failed = False
 for base, manifest in checks:
