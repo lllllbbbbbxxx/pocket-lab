@@ -2,13 +2,13 @@
 
 一个可以实际运行的 iPhone 原生硬件实验室：手机通过 BLE 控制 StickS3 屏幕，接收实体按钮和三轴加速度，查看协议日志与延迟。App 提供明确标识的模拟设备，走同一套通信核心，方便不接硬件时学习和测试。
 
-**交付状态：App 已安装到真实 iPhone，StickS3 已经授权切换；冻结契约中的核心真机验收 H01、H02、H03 均已实际通过。** 本次连续采集148.348秒，收到1,468个样本，实际9.8956 Hz；关机开机自动恢复与主动断开也得到用户现场确认。附加异常检查和证据保留边界见[实际测试报告](docs/test-results.md)，未实测项不冒充通过。原鼠标项目及完整Flash备份已保留，没有更改分区。
+**已发布基线 `v0.1.0-ble-baseline`：App 已安装到真实 iPhone，StickS3 已经授权切换；冻结契约中的核心真机验收 H01、H02、H03 均已实际通过。** 历史连续采集148.348秒，收到1,468个样本，实际9.8956 Hz；关机开机自动恢复与主动断开也得到用户现场确认。附加异常检查和证据保留边界见[原版测试报告](docs/test-results.md)。当前设备能力架构调整的结果单独见[本次验证记录](docs/evidence/device-architecture-validation-20261212.md)，修改后的 App 真机回归尚未运行。原鼠标项目及完整Flash备份已在本机保留，没有更改分区。
 
 ## 立即运行
 
 用 Xcode 打开 [ios/PocketLab.xcodeproj](ios/PocketLab.xcodeproj)，选择 `PocketLab` scheme 与 iPhone 模拟器，⌘R。设备页选择“模拟设备”→扫描→连接；再进入实验页发送 Hello、清屏、模拟按键、开关运动采集。控制台可以 ping、分享日志、执行能力允许的基础绘图指令。
 
-最低 iOS 17，Swift Package 无第三方依赖。本机已验证 Xcode 26.0.1 / Swift 6.2 / iOS 26.0 SDK，并在 iPhone 15 / iOS 27.3 与 StickS3 上进行真实测试。真实入口不会自动回退模拟；本次 StickS3 已完成备份和获授权安装，详见[硬件交接记录](docs/evidence/stage-f-hardware-handoff.md)。
+最低 iOS 17，Swift Package 无第三方依赖。本机已验证 Xcode 26.0.1 / Swift 6.2 / iOS 26.0 SDK，基线在 iPhone 15 / iOS 27.3 与 StickS3 上进行过真实测试。真实入口不会自动回退模拟；硬件备份、个人签名和原始交接日志仅留在本机，详见[版本管理与证据边界](docs/version-control.md)。
 
 ## 可复现检查
 
@@ -56,7 +56,8 @@ StickS3 是通用硬件终端：它执行基础指令，手机组合玩法、计
 ## 学习与真机交接
 
 - [初学者代码阅读指南](docs/code-reading-guide.md)：从发送 Hello、运动数据、断线重连三条路径开始。
-- [四层架构](docs/architecture.md)与[协议 v1](specs/protocol-v1.md)。
+- [架构与长期原则](docs/architecture.md)、[本次实际代码审查](docs/architecture-review-20261212.md)与[协议 v1](specs/protocol-v1.md)。
+- [下一块硬件接入指南](docs/adding-device.md)与[新增架构验收标准](specs/device-architecture-acceptance.md)。
 - [iPhone 安装与签名](docs/iphone-install.md)。
 - [StickS3 备份、分区核对、烧录与恢复](docs/firmware-install.md)：只有获得明确授权后才替换应用，不擅改分区。
 - [真实硬件 H01–H03 验收清单](docs/hardware-acceptance.md)：包含 60 秒连续采集与运行内存记录。
@@ -64,6 +65,6 @@ StickS3 是通用硬件终端：它执行基础指令，手机组合玩法、计
 
 ## 已知边界
 
-中文显示未保证，首版只接受最多 160 bytes 的 ASCII 文本。曲线最多 120 点，日志最多 300 条，累计样本与缺口另行统计。进入后台停止会话；意外断开只在前台有限重连，不恢复旧实验或重发指令。
+StickS3 中文显示未保证，首版只接受最多 160 bytes 的 ASCII 文本；其他设备的文字限制由各自能力声明。曲线最多 120 点，日志最多 300 条，累计样本与缺口另行统计。进入后台停止会话；StickS3 意外断开只在前台有限重连，不恢复旧实验或重发指令。
 
 自定义 BLE UUID 不等于身份认证；本期未实现配对认证，只适合受控实验环境，不传敏感信息，不用于安全关键控制。模拟数据、无签名构建与 host C++ 测试都不能证明真实射频、传感器、LCD 或运行内存已经通过验收。
