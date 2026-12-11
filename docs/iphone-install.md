@@ -2,6 +2,8 @@
 
 当前交付的工程最低支持 iOS 17，使用 SwiftUI、Swift Charts、Core Bluetooth，不需要第三方 App SDK。模拟器能验证界面和模拟协议，但不能验证 iPhone 到 StickS3 的真实 BLE 链路。
 
+V0.2 作品预览使用相同 bundle ID 更新本机 App，版本为 0.2.0 / build 2；请使用 `feat/v0.2-when-do` 分支。它复用原 StickS3 固件，无需烧录。安装后连接到“已就绪”，按 [作品指南](creations-v02.md) 选择触发、添加动作、运行；本次真实 BLE 验收状态见 [验证记录](evidence/v0.2-validation.md)。
+
 ## 先用模拟器运行
 
 1. 用 Xcode 打开 `PocketLab/ios/PocketLab.xcodeproj`。

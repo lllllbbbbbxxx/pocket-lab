@@ -34,12 +34,15 @@ flowchart LR
 
 官方参考：[Core Bluetooth Central](https://developer.apple.com/documentation/corebluetooth/cbcentralmanager)、[Peripheral / characteristic 写入与通知](https://developer.apple.com/documentation/corebluetooth/cbperipheral)、[StickS3 板级配置](https://docs.m5stack.com/en/core/StickS3)。
 
-## 用户确认的长期原则与本次目标
+## 当前 V0.2 第一阶段的结构
 
 ```mermaid
 flowchart TD
-    UI[Presentation：设备 / 实验 / 控制台] --> R[DeviceRegistry：按稳定 ID 查找设备]
+    UI[Presentation：设备 / 实验 / 控制台 / 作品] --> R[DeviceRegistry：按稳定 ID 查找设备]
     UI --> B[BlockExecutor：明确目标的功能调用]
+    UI --> CR[CreationRunner：单目标 When–Do]
+    CR --> B
+    CR --> CT[CreationContext：本次运行的手机计数]
     B --> C[Capability：可选能力、参数限制]
     C --> A[DeviceAdapter：能力调用与设备事件]
     A --> S[StickS3Adapter]
@@ -49,10 +52,11 @@ flowchart TD
     T --> BLE[CoreBluetoothTransport]
     T --> Mock[MockTransport]
     E --> Ink[独立 MockEInkDevice 虚拟后端]
+    A -->|来源明确的新事件和连接变化| CR
 ```
 
 - **用户交互层**统一管理设备、探索能力和实验。通用页面读取能力及约束、执行功能积木，不持有 StickS3 的 `DeviceSession`，不拼接固件指令。设备专属诊断可以由适配器声明，但不能成为通用页面的基础。
-- **功能积木层**定义 ID、名称、描述、分类、Trigger / Condition / Action / Data 类型、输入输出、能力要求、执行位置、限制和结果/错误。执行必须指定设备 ID；不根据硬件型号分支。本期只定义已使用的功能，不实现完整编辑器或规则运行器。
+- **功能积木层**定义 ID、名称、描述、分类、Trigger / Condition / Action / Data 类型、输入输出、能力要求、执行位置、限制和结果/错误。执行必须指定设备 ID；不根据硬件型号分支。V0.2 第一阶段提供最小 When–Do 作品，不实现完整编辑器、条件表达式或跨设备调度。
 - **能力层**描述硬件确实支持什么，以及编码、字节数、尺寸、色彩、刷新速度、采样率等限制。能力可缺省，同一类能力的子操作也可不同；有显示屏不代表支持任意颜色、清屏或快速刷新。未来 Audio / Camera / Power / Sensor 等按真实需求增加，不建立空壳。
 - **适配层**将通用操作变成设备协议，并解释回包和错误。每个适配器固定一个设备身份，独占自己的连接资源。`StickS3Adapter` 复用已验证会话；`MockEInkAdapter` 独立实现文字设备，不要求假装支持 StickS3 的握手指令。
 - **通信层**负责实际传输。BLE 继续沿用现有实现。未来 HTTP / Wi-Fi / MQTT 适配器可拥有自己的传输客户端，不必伪装成 BLE，也不必修改现有 StickS3 生产实现。
@@ -71,9 +75,23 @@ flowchart TD
 |---|---|---|
 | Hardware Primitives：硬件原子能力 | 直接操作硬件，例如显示文字、绘制线条、读取按键、返回加速度 | 由设备固件与驱动提供，通过 Adapter 映射到通用能力；当前 StickS3 的 `display.*`、按键事件和 IMU 指令属于这一层 |
 | Capability Blocks：功能级积木 | 用户能理解的动作、触发条件、判断或数据功能；可以组合一个或多个原子能力与手机逻辑 | 对应 Block 层，读取 Capability 描述的可用性和限制，显式指定目标设备；不要求一个积木对应一条新增固件指令 |
-| Creations：作品 | 用户把积木组合成完整工具或实验 | 组合、分析、存储和作品管理优先在手机；本期尚未实现完整作品编辑器/规则运行器 |
+| Creations：作品 | 用户把积木组合成完整工具或实验 | V0.2 的手机前台单设备 When–Do；一项触发和有序动作列表。未实现持久化作品库、完整编辑器或设备独立运行 |
 
 例如未来的“摇晃时显示提示”可以在手机上判断已有加速度数据，再复用显示文字指令；不需要给每种提示玩法增加固件命令。手机计时配合文字显示也能形成倒计时功能。这是扩展方式的示例，不是对已实现积木或设备离线运行的声明。
+
+## V0.2：怎样让积木真正组合起来
+
+`CreationDefinition` 是作品的数据：唯一 ID、名字、目标设备 ID、When 触发和 1…8 个有序动作。`CreationRunner` 只解释这份数据，不按作品名称或模板分支。Hello 是“按键 A → 显示 Hello”；计数器是“按键 A → 手机计数 +1 → 显示当前计数”。两个例子使用同一个运行器和 `BlockExecutor`，没有新增固件指令。
+
+`BlockCatalog.standard` 保留现有设备能力积木；`localActions` 使用相同定义类型描述手机计数，没有虚构屏幕或按键能力要求。`CreationContext` 只保存当前运行的一个计数值，不引入表达式语言或变量系统。文字绑定可用固定文字或计数结果；无论哪种来源，显示时仍核验目标编码、长度和颜色并等待设备确认。
+
+Adapter 增加轻量 `subscribeUpdates` / `unsubscribeUpdates`：同步发布带来源的设备事件和连接变化，最多 8 个观察者、不回放历史。旧的 300 条界面历史只用于展示，不作为触发队列；界面观察可能合并刷新，因此不能用“列表长度变了”代替可靠事件。原 `DeviceSession` 的 transport 回调仍由它独占。
+
+运行器固定一个目标及连接代号，过滤旧事件、其他设备、其他按键及重复/乱序序号。每次运行重置自己的计数，不借用会话按键累计值；每个触发依次执行动作，包含正在执行的触发在内最多等待 8 次。第 9 次明确报拥塞并停止，动作失败不自动重试。比如“计数已加 1、显示失败”要保留 1/2 的部分完成结果，不能宣称整组成功或偷偷再加一次。
+
+启动替换作品时，先取消并等待旧任务清理，再核验新启动意图、目标和连接。停止、切换目标、连接换代、进入后台均解绑并清理待执行触发；重连和回前台不自动恢复。普通页面切换不停止。同一时刻只有一个活动作品，未来跨设备执行需另立契约；设备注册表能容纳多台设备不等于本期已有跨设备调度。
+
+界面只编辑定义和显示运行结果，成功来自执行器返回的设备确认。草稿临时保留在当前目标页面；切换目标会丢弃草稿并停止作品。具体操作与真机清单见 [V0.2 作品指南](creations-v02.md)，独立测试标准见 [冻结验收](../specs/creations-v02-acceptance.md)，实际结果见 [V0.2 验证记录](evidence/v0.2-validation.md)。
 
 ## 最小化固件的长期约束
 

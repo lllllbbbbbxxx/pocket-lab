@@ -7,6 +7,8 @@
 | 角色 | 主要文件 | 它回答的问题 |
 |---|---|---|
 | 页面 | `ios/PocketLab/ExperimentsView.swift`、`DeviceView.swift`、`ConsoleView.swift` | 用户看到什么、可以点什么？ |
+| 作品界面 | `ios/PocketLab/CreationsView.swift` | 怎样选触发、添加动作并组成一份作品定义？ |
+| 作品运行 | `packages/LabCore/Sources/LabCore/Creations.swift` | 怎样匹配新事件、顺序执行动作、停止和保留部分失败？ |
 | 功能积木与目标 | `packages/LabCore/Sources/LabCore/Blocks.swift` | 对哪台设备做什么，是否满足所需能力？ |
 | 能力与来源 | `packages/LabCore/Sources/LabCore/DeviceArchitecture.swift` | 支持哪些功能，有什么参数限制，事件来自哪台设备？ |
 | 设备适配 | `packages/LabCore/Sources/LabCore/StickS3Adapter.swift`、`MockEInkAdapter.swift` | 通用动作怎样变为这台设备的操作？ |
@@ -53,6 +55,19 @@ Mock E-Ink 在第 2 步走自己的 `MockEInkAdapter` 和 `MockEInkDevice`，不
 5. 用户点断开走 `DeviceSession.disconnect`，设置主动断开的标记，取消重试。进入后台也停止会话。迟到的旧连接成功回调不能把页面改成 Ready。
 
 **自己复现：** 核心测试使用 MockTransport 的故障注入和手动时钟，能瞬间走完三轮重试，无需真的等待 7 秒。真实断电试验仍需独立执行 H02；不要把单元测试名称当成真机结果。
+
+## 路径四：按 A，为什么能执行一串动作
+
+先按 [作品指南](creations-v02.md) 从空白草稿搭出 Hello，再搭出计数器，然后按以下顺序阅读：
+
+1. `CreationsView` 把菜单、输入框和动作顺序转换成 `CreationDefinition`，交给 AppModel 持有的唯一 `CreationRunner`。页面不拼 `display.text`，也不自己监听 BLE。
+2. `CreationTemplates` 只有 Hello 和计数器两份定义数据。把示例名称改掉不会改变执行逻辑；测试还用两个计数动作和文字前缀验证任意合法列表按顺序解释。
+3. `CreationRunner.start` 校验目标和动作、取消旧运行并等待其清理，然后订阅 Adapter 新事件。它记录运行 ID 和连接代号，避免旧请求迟到后污染新作品。
+4. `.buttonPressed` 匹配来源、连接代号、按键及序号，才排入有界触发队列。一个 worker 顺序调用 `BlockExecutor`；不用 Session 按键累计值替代作品计数。
+5. `.incrementCounter` 在手机端改变本次 `CreationContext`；下一步 `.displayText` 从当前计数得到文字，再走与手动 Hello 完全相同的能力核验、Adapter 和设备确认路径。
+6. 看运行器的停止和错误处理：为什么显示失败时“手机计数”可能已经是 1，但“完整完成”仍是 0；为什么停止必须取消排队并核对运行 ID，而不只是把按钮文字改成“已停止”。
+
+然后读独立 `CreationTests.swift`：第 04 项验证通用组合、第 07 项验证部分失败、第 08 项在异步清理中停止/切换/取消、第 10/11 项验证队列与拥塞，第 14 项验证完整 350 个订阅事件。旧测试继续保留，可对比理解“既有通信正确”与“上层组合正确”是两种不同保证。
 
 ## 三段适合亲自读的小代码
 
