@@ -80,6 +80,10 @@ public struct SourcedDeviceEvent: Identifiable, Sendable {
         self.id = id; self.source = source; self.receivedAt = receivedAt; self.event = event
     }
 }
+public enum DeviceAdapterUpdate {
+    case event(SourcedDeviceEvent)
+    case connectionChanged(state: ConnectionState, generation: UInt64)
+}
 public struct SourcedDeviceLog: Identifiable, Sendable {
     public let id: UUID
     public let source: DeviceEventSource
@@ -161,6 +165,23 @@ public enum DeviceArchitectureError: Error, Equatable, LocalizedError {
     func runDiagnostic(_ request: DeviceDiagnosticRequest) async throws -> DeviceDiagnosticResult
     func clearLogs()
     func exportLogs() -> String
+    func subscribeUpdates(_ observer: @escaping @MainActor (DeviceAdapterUpdate) -> Void) throws -> UUID
+    func unsubscribeUpdates(_ token: UUID)
+}
+
+/// Synchronous delivery is separate from the bounded UI history: a burst cannot
+/// disappear through Observation coalescing. Callers update history before publishing.
+@MainActor final class AdapterUpdateObservers {
+    private var observers: [UUID: @MainActor (DeviceAdapterUpdate) -> Void] = [:]
+    func subscribe(_ observer: @escaping @MainActor (DeviceAdapterUpdate) -> Void) throws -> UUID {
+        guard observers.count < 8 else { throw DeviceArchitectureError.busy }
+        let token = UUID(); observers[token] = observer; return token
+    }
+    func unsubscribe(_ token: UUID) { observers[token] = nil }
+    func publish(_ update: DeviceAdapterUpdate) {
+        // A callback can stop a creation and remove itself during delivery.
+        for observer in Array(observers.values) { observer(update) }
+    }
 }
 
 /// Both BlockExecutor and public adapter entry points use these capability rules.

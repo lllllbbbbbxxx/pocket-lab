@@ -16,6 +16,9 @@ import Observation
     @ObservationIgnored private var seenSamples: Set<UUID> = []
     @ObservationIgnored private var connectionWaiter: (token: UUID, continuation: CheckedContinuation<Void, Error>)?
     @ObservationIgnored private var connectionAttempt: UUID?
+    @ObservationIgnored private let updates = AdapterUpdateObservers()
+    @ObservationIgnored private var publishedState: ConnectionState = .idle
+    @ObservationIgnored private var publishedGeneration: UInt64 = 0
 
     public init(descriptor: DeviceDescriptor, transport: any LabTransport, automaticallyTick: Bool = true,
                 now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
@@ -200,6 +203,10 @@ import Observation
         }
     }
     public func clearLogs() { session.clearLogs(); logs.removeAll(); seenLogs.removeAll() }
+    public func subscribeUpdates(_ observer: @escaping @MainActor (DeviceAdapterUpdate) -> Void) throws -> UUID {
+        try updates.subscribe(observer)
+    }
+    public func unsubscribeUpdates(_ token: UUID) { updates.unsubscribe(token) }
     public func exportLogs() -> String {
         captureSessionHistory()
         let summary = session.exportLogs().components(separatedBy: "\n").prefix(3).joined(separator: "\n")
@@ -265,8 +272,10 @@ import Observation
         DeviceEventSource(deviceID: descriptor.id, generation: epoch, isMock: descriptor.isMock)
     }
     private func appendEvent(_ event: CapabilityEvent, epoch: UInt64) {
-        events.append(SourcedDeviceEvent(source: source(epoch), event: event))
+        let value = SourcedDeviceEvent(source: source(epoch), event: event)
+        events.append(value)
         if events.count > 300 { events.removeFirst(events.count - 300) }
+        updates.publish(.event(value))
     }
     private func captureSessionHistory() {
         // A suspended older operation may resume after a new connection starts.
@@ -278,15 +287,26 @@ import Observation
         }
         seenLogs = Set(session.logs.map(\.id))
         if logs.count > 300 { logs.removeFirst(logs.count - 300) }
+        var newEvents: [SourcedDeviceEvent] = []
         for value in session.buttonEvents where !seenButtons.contains(value.id) {
-            events.append(SourcedDeviceEvent(id: value.id, source: origin, receivedAt: value.receivedAt, event: .buttonPressed(value)))
+            newEvents.append(SourcedDeviceEvent(id: value.id, source: origin, receivedAt: value.receivedAt, event: .buttonPressed(value)))
         }
         seenButtons = Set(session.buttonEvents.map(\.id))
         for value in session.samples where !seenSamples.contains(value.id) {
-            events.append(SourcedDeviceEvent(id: value.id, source: origin, receivedAt: value.receivedAt, event: .acceleration(value)))
+            newEvents.append(SourcedDeviceEvent(id: value.id, source: origin, receivedAt: value.receivedAt, event: .acceleration(value)))
         }
         seenSamples = Set(session.samples.map(\.id))
+        events.append(contentsOf: newEvents)
         if events.count > 300 { events.removeFirst(events.count - 300) }
+        // Mark every collected ID before notifying: a callback may disconnect and
+        // synchronously re-enter this method. It must never see these IDs as new.
+        publishConnectionIfChanged()
+        for value in newEvents { updates.publish(.event(value)) }
+    }
+    private func publishConnectionIfChanged() {
+        guard state != publishedState || generation != publishedGeneration else { return }
+        publishedState = state; publishedGeneration = generation
+        updates.publish(.connectionChanged(state: publishedState, generation: publishedGeneration))
     }
 }
 

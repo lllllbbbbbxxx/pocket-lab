@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 public enum BlockID: String, CaseIterable, Hashable, Sendable {
-    case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration
+    case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter
 }
 public enum BlockKind: String, Sendable { case trigger, condition, action, data }
 public enum BlockExecutionLocation: String, Hashable, Sendable { case app, device }
@@ -27,13 +27,19 @@ public struct BlockDefinition: Identifiable, Sendable {
     public let errorDescriptions: [String]
 }
 public enum BlockInput: Sendable { case none, displayText(text: String, color: DisplayColor), sampleRate(Int) }
-public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int) }
+public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int), counter(Int) }
 public struct BlockResult: Sendable {
     public let blockID: BlockID
     public let targetID: UUID
     public let output: BlockOutput
 }
 public enum BlockCatalog {
+    public static let localActions: [BlockDefinition] = [
+        BlockDefinition(id: .incrementCounter, name: "计数加一", description: "将本次作品的手机计数值加一。", category: "手机计算", kind: .action,
+            input: [], output: [BlockField(name: "counter", type: "Int", description: "增加后的本次作品计数", required: true)],
+            requiredCapabilities: [], executionLocations: [.app], constraints: ["必须提供本次作品上下文；整数不能溢出"],
+            resultDescription: "返回增加后的计数，不发送硬件指令", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "整数溢出", "操作已取消"])
+    ]
     public static let standard: [BlockDefinition] = [
         BlockDefinition(id: .displayText, name: "显示文字", description: "将文字交给指定设备，等待设备完成显示。", category: "显示", kind: .action,
             input: [BlockField(name: "text", type: "String", description: "需要显示的文字", required: true),
@@ -79,24 +85,38 @@ public enum BlockCatalog {
 @MainActor public final class BlockExecutor {
     private let registry: DeviceRegistry
     public init(registry: DeviceRegistry) { self.registry = registry }
-    public func execute(_ blockID: BlockID, targetID: UUID, input: BlockInput = .none) async throws -> BlockResult {
-        let adapter = try registry.adapter(for: targetID)
-        guard adapter.state == .ready else { throw DeviceArchitectureError.notConnected(targetID) }
-        try CapabilityValidation.checkCancellation()
-        let operation: CapabilityOperation
-        switch (blockID, input) {
-        case (.displayText, .displayText(let text, let color)): operation = .displayText(text: text, color: color)
-        case (.clearDisplay, .none): operation = .clearDisplay
-        case (.buttonEvents, .none): operation = .observeButtons
-        case (.startAcceleration, .sampleRate(let hz)): operation = .startAcceleration(hz: hz)
-        case (.stopAcceleration, .none): operation = .stopAcceleration
-        default: throw DeviceArchitectureError.invalidParameter("输入类型与积木不匹配")
+    public func execute(_ blockID: BlockID, targetID: UUID, input: BlockInput = .none,
+                        context: CreationContext? = nil) async throws -> BlockResult {
+        try validate(blockID, targetID: targetID, input: input, context: context)
+        if blockID == .incrementCounter, let context {
+            return BlockResult(blockID: blockID, targetID: targetID, output: .counter(try context.increment()))
         }
-        try CapabilityValidation.validate(operation, adapter: adapter)
+        let adapter = try registry.adapter(for: targetID)
+        let operation = try operation(for: blockID, input: input)
         let generation = adapter.generation
         let output = try await adapter.execute(operation)
         try CapabilityValidation.checkCancellation()
         guard adapter.generation == generation, adapter.state == .ready else { throw DeviceArchitectureError.notConnected(targetID) }
         return BlockResult(blockID: blockID, targetID: targetID, output: output)
+    }
+    /// Creation validation uses the same rules without executing or mutating context.
+    func validate(_ blockID: BlockID, targetID: UUID, input: BlockInput, context: CreationContext?) throws {
+        try CapabilityValidation.checkCancellation()
+        let adapter = try registry.adapter(for: targetID)
+        if blockID == .incrementCounter {
+            guard case .none = input, context != nil else { throw DeviceArchitectureError.invalidParameter("计数动作需要上下文且无输入参数") }
+            return
+        }
+        try CapabilityValidation.validate(operation(for: blockID, input: input), adapter: adapter)
+    }
+    private func operation(for blockID: BlockID, input: BlockInput) throws -> CapabilityOperation {
+        switch (blockID, input) {
+        case (.displayText, .displayText(let text, let color)): return .displayText(text: text, color: color)
+        case (.clearDisplay, .none): return .clearDisplay
+        case (.buttonEvents, .none): return .observeButtons
+        case (.startAcceleration, .sampleRate(let hz)): return .startAcceleration(hz: hz)
+        case (.stopAcceleration, .none): return .stopAcceleration
+        default: throw DeviceArchitectureError.invalidParameter("输入类型与积木不匹配")
+        }
     }
 }
