@@ -43,6 +43,12 @@ V0.2 作品预览使用相同 bundle ID 更新本机 App，当前版本为 0.2.0
 4. iPhone 可以继续连着 Mac，StickS3 靠电池工作。手机选择“真实设备”，扫描并点选 StickS3；两者通过蓝牙通信，不需要互相连线。
 5. 先按[H01 清单](hardware-acceptance.md)验证 Hello、按键、IMU 和 ping。需要读取 StickS3 串口日志时，再停止当前测试并把线换回 StickS3；换线或打开串口可能复位设备，不能算作不中断的 60 秒测试。
 
+## 后续无线安装
+
+初次通过 USB 与 Mac 配对后，Xcode 可在设备与 Mac 位于可互通网络、设备被 Xcode 发现时无线安装后续开发版。公共 Wi-Fi 可能隔离客户端；此时 `devicectl` 显示 `unavailable`，需要换到可互通的网络或临时接回数据线。当前 V0.3 0.3.0/build4 已完成本机签名构建，但已配对 iPhone 目前显示 `unavailable`，尚未安装新版。
+
+若以后需要手机自行下载更新，需配置 TestFlight 或符合 Apple 签名与设备注册要求的分发方式；本机 Personal Team 的开发版不能简单通过 AirDrop 发送一个 IPA 来升级。参考 [Apple 设备无线配对说明](https://developer.apple.com/documentation/xcode/pairing-your-devices-with-your-mac) 与 [TestFlight 概览](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/)。
+
 连接和运行 App 过程中需要用户在 iPhone 上确认系统提示；不要把 Apple 账号密码、证书或私钥发到聊天中。
 
 ## 蓝牙和前台规则
