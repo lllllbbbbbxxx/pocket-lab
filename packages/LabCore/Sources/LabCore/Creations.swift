@@ -57,7 +57,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
         case .unsupportedTrigger(let button): return "目标设备没有按键 \(button)"
         case .notRunning: return "作品尚未运行或已经停止"
         case .notForeground: return "App 在后台，不能开始作品"
-        case .manualTriggerUnavailable: return "此作品使用硬件按键触发"
+        case .manualTriggerUnavailable: return "此作品未选择手机手动触发"
         case .queueOverflow: return "待处理触发已超过 8 次，作品已停止"
         case .cancelled: return "作品启动或执行已取消"
         }
@@ -85,6 +85,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
     public private(set) var lastError: String?
     public private(set) var isExecuting = false
     public private(set) var ownsMotionStream = false
+    public private(set) var motionStartPending = false
     public var pendingTriggerCount: Int { queuedTriggers + (isExecuting ? 1 : 0) }
     private var queuedTriggers = 0
     @ObservationIgnored private let registry: DeviceRegistry
@@ -106,6 +107,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
 
     public func start(_ candidate: CreationDefinition) async throws {
         try checkStartCancellation()
+        guard !motionStartPending else { throw DeviceArchitectureError.busy }
         guard foreground else { throw CreationError.notForeground }
         let adapter = try validate(candidate)
         let initialGeneration = adapter.generation
@@ -126,12 +128,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
         _ = try validate(candidate)
 
         if case .shake = candidate.when {
-            guard adapter.motion?.isStreaming != true ||
-                  (ownsMotionStream && definition?.targetID == candidate.targetID && boundGeneration == adapter.generation) else {
-                throw DeviceArchitectureError.busy
-            }
-            let hz = adapter.capabilities.acceleration!.defaultHz
-            _ = try await executor.execute(.startAcceleration, targetID: candidate.targetID, input: .sampleRate(hz))
+            guard adapter.motion?.isStreaming != true else { throw DeviceArchitectureError.busy }
+            motionStartPending = true
+            defer { motionStartPending = false }
+            _ = try await executor.execute(.startAcceleration, targetID: candidate.targetID, input: .sampleRate(10))
             guard startIntent == intent, foreground, adapter.generation == initialGeneration, !Task.isCancelled else {
                 // This start owned the stream, but was cancelled before a run was published.
                 if adapter.state == .ready, adapter.generation == initialGeneration {
@@ -202,7 +202,13 @@ public enum CreationError: Error, Equatable, LocalizedError {
             guard let motion = adapter.capabilities.acceleration, motion.unit == "g" else {
                 throw DeviceArchitectureError.unsupportedCapability(.acceleration)
             }
-            guard adapter.motion?.isStreaming != true else { throw DeviceArchitectureError.busy }
+            guard (motion.minimumHz...motion.maximumHz).contains(10) else {
+                throw CreationError.invalidDefinition("摇晃触发需要目标支持10 Hz加速度采集")
+            }
+            guard adapter.motion?.isStreaming != true ||
+                  (ownsMotionStream && definition?.targetID == candidate.targetID && boundGeneration == adapter.generation) else {
+                throw DeviceArchitectureError.busy
+            }
         }
         guard (1...8).contains(candidate.actions.count) else { throw CreationError.invalidDefinition("Do 需要 1…8 个动作") }
         let validationContext = CreationContext()

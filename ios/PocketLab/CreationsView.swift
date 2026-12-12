@@ -11,6 +11,9 @@ struct CreationsView: View {
     @State private var trigger: CreationWhen = .manual
     @State private var actions: [CreationActionDraft] = []
     @State private var editorError: String?
+    @State private var saveMessage: String?
+    @State private var scrollTarget = "draft"
+    @State private var scrollRevision = UUID()
     @State private var startToken: UUID?
     @State private var startTask: Task<Void, Never>?
     @FocusState private var focusedTextID: UUID?
@@ -40,25 +43,41 @@ struct CreationsView: View {
     var body: some View {
         VStack(spacing: 0) {
             TargetSummary(device: device)
-            List {
-                executionSection
-                draftSection
-                triggerSection
-                ForEach($actions) { action in
-                    actionSection(action, index: actions.firstIndex(where: { $0.id == action.wrappedValue.id }) ?? 0)
-                }
-                Section {
-                    metric("动作数量", value: "\(actions.count)", id: "creationActionCount")
-                } footer: {
-                    Text("每个触发按顺序执行 1…8 个动作。显示当前计数时，先添加“手机计数 +1”，再添加“显示文字”。")
-                }
+            controlPanel
+            if let saveMessage {
+                Label(saveMessage, systemImage: "checkmark.circle.fill")
+                    .font(.footnote).foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, minHeight: 32)
             }
-            .clipped()
+            ScrollViewReader { scroll in
+                List {
+                    librarySection.id("library")
+                    draftSection.id("draft")
+                    executionSection.id("execution")
+                    triggerSection
+                    ForEach($actions) { action in
+                        actionSection(action, index: actions.firstIndex(where: { $0.id == action.wrappedValue.id }) ?? 0)
+                            .id(action.wrappedValue.id.uuidString)
+                    }
+                }
+                .onChange(of: scrollRevision) { _, _ in
+                    withAnimation { scroll.scrollTo(scrollTarget, anchor: .top) }
+                }
+                .clipped()
+            }
         }
         .navigationTitle("作品")
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { addActionMenu }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button(action: newDraft) { Label("新建空白草稿", systemImage: "square.and.pencil") }
+                    .disabled(editingLocked)
+                    .accessibilityIdentifier("creationNewDraft")
+                Button(action: saveDraft) { Label("保存到本机作品库", systemImage: "square.and.arrow.down") }
+                    .disabled(editingLocked || actions.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.creationLibrary == nil)
+                    .accessibilityIdentifier("creationSave")
+                addActionMenu
+            }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("完成") { focusedTextID = nil }
@@ -75,11 +94,19 @@ struct CreationsView: View {
     private var addActionMenu: some View {
         Menu {
             if device.capabilities.display != nil {
-                Button("显示文字") { actions.append(CreationActionDraft(kind: .displayText, color: defaultColor)) }
+                Button("显示文字") { appendAction(.displayText) }
                     .accessibilityIdentifier("creationAddAction-displayText")
+                if device.capabilities.display?.supportsClear == true {
+                    Button("清屏") { appendAction(.clearDisplay) }
+                        .accessibilityIdentifier("creationAddAction-clearDisplay")
+                }
             }
-            Button("手机计数 +1") { actions.append(CreationActionDraft(kind: .incrementCounter)) }
+            Button("手机计数 +1") { appendAction(.incrementCounter) }
                 .accessibilityIdentifier("creationAddAction-incrementCounter")
+            Button("等待") { appendAction(.wait) }
+                .accessibilityIdentifier("creationAddAction-wait")
+            Button("计数至少") { appendAction(.counterAtLeast) }
+                .accessibilityIdentifier("creationAddAction-counterAtLeast")
         } label: { Label("添加动作", systemImage: "plus") }
         .disabled(editingLocked || actions.count >= 8)
         .accessibilityIdentifier("creationAddAction")
@@ -87,7 +114,37 @@ struct CreationsView: View {
 
     private var executionSection: some View {
         Section {
+            if running {
+                HStack {
+                    if runner.isExecuting { ProgressView() }
+                    Text(runner.isExecuting ? "正在依次执行，等待动作完成…" : "等待\(triggerTitle(trigger))")
+                        .foregroundStyle(.secondary)
+                }
+                if runner.pendingTriggerCount > 1 {
+                    Text("执行中及等待：\(runner.pendingTriggerCount) / \(CreationRunner.maximumPendingTriggers)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if hasCurrentRun, let reason = runner.stopReason {
+                Text(stopDescription(reason)).font(.footnote).foregroundStyle(.secondary)
+            }
+            if hasCurrentRun, runner.startedExecutionCount > 0 {
+                LabeledContent("最近一轮已完成动作", value: "\(runner.lastCompletedActionCount) / \(runner.lastActionCount)")
+            }
+        } header: { Text("运行与结果") } footer: {
+            Text("只在手机前台运行。切换目标、断开或进入后台会停止；重连后需手动运行。每次运行从 0 重新计数，失败不重试。")
+        }
+    }
+
+    private var controlPanel: some View {
+        VStack(spacing: 8) {
             metric("作品状态", value: stateLabel, id: "creationState")
+            metric("动作数量", value: "\(actions.count)", id: "creationActionCount")
+            HStack(spacing: 12) {
+                compactMetric("开始执行", value: "\(hasCurrentRun ? runner.startedExecutionCount : 0)", id: "creationStartedCount")
+                compactMetric("完整完成", value: "\(hasCurrentRun ? runner.completedExecutionCount : 0)", id: "creationCompletedCount")
+                compactMetric("条件跳过", value: "\(hasCurrentRun ? runner.skippedExecutionCount : 0)", id: "creationSkippedCount")
+                compactMetric("手机计数", value: "\(hasCurrentRun ? runner.context.counter : 0)", id: "creationCounter")
+            }
             HStack(spacing: 12) {
                 Button(action: startCreation) {
                     Label(starting ? "正在启动…" : "运行", systemImage: "play.fill")
@@ -112,36 +169,16 @@ struct CreationsView: View {
                 .disabled(!running)
                 .accessibilityIdentifier("creationManualTrigger")
             }
-            if running {
-                HStack {
-                    if runner.isExecuting { ProgressView() }
-                    Text(runner.isExecuting ? "正在依次执行，等待动作完成…" : "等待\(triggerTitle(trigger))")
-                        .foregroundStyle(.secondary)
-                }
-                if runner.pendingTriggerCount > 1 {
-                    Text("执行中及等待：\(runner.pendingTriggerCount) / \(CreationRunner.maximumPendingTriggers)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } else if hasCurrentRun, let reason = runner.stopReason {
-                Text(stopDescription(reason)).font(.footnote).foregroundStyle(.secondary)
-            }
-            VStack(spacing: 8) {
-                metric("开始执行", value: "\(hasCurrentRun ? runner.startedExecutionCount : 0)", id: "creationStartedCount")
-                metric("完整完成", value: "\(hasCurrentRun ? runner.completedExecutionCount : 0)", id: "creationCompletedCount")
-                metric("手机计数", value: "\(hasCurrentRun ? runner.context.counter : 0)", id: "creationCounter")
-                if hasCurrentRun, runner.startedExecutionCount > 0 {
-                    LabeledContent("最近一轮已完成动作", value: "\(runner.lastCompletedActionCount) / \(runner.lastActionCount)")
-                }
-            }
-            .font(.subheadline)
             metric("最近设备确认", value: hasCurrentRun ? runner.lastConfirmedText ?? "尚无设备确认" : "尚无设备确认",
                    id: "creationLastConfirmation")
             if let error = editorError ?? (hasCurrentRun ? runner.lastError : nil) {
                 Text("失败：\(error)").foregroundStyle(.red).accessibilityIdentifier("creationError")
             }
-        } header: { Text("运行与结果") } footer: {
-            Text("只在手机前台运行。切换目标、断开连接或进入后台会停止；重连后需手动运行。每次运行从 0 重新计数，失败不重试，只有整组动作完成才增加完成次数。")
         }
+        .font(.subheadline)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.regularMaterial)
     }
 
     private var draftSection: some View {
@@ -151,9 +188,6 @@ struct CreationsView: View {
                 .focused($focusedTextID, equals: nameFieldID)
                 .disabled(editingLocked)
                 .accessibilityIdentifier("creationName")
-            Button("新建空白草稿", action: newDraft)
-                .disabled(editingLocked)
-                .accessibilityIdentifier("creationNewDraft")
             if device.capabilities.display != nil {
                 Menu("填入示例") {
                     Button("Hello：触发后显示文字") { fillExample(counter: false) }
@@ -161,7 +195,36 @@ struct CreationsView: View {
                 }
                 .disabled(editingLocked)
             }
-            Text("先选择何时触发，再添加要执行的动作。草稿仅保留在当前页面，不保存作品库。")
+            Text("先选择触发事件，再添加动作和条件。保存后可在当前设备打开；运行仍需手动点击。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Text("每次触发按顺序执行 1…8 个积木。条件不满足时跳过本轮剩余动作。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var librarySection: some View {
+        Section("本机作品库") {
+            if let error = model.creationLibraryError {
+                Text(error).foregroundStyle(.red)
+            } else if let works = model.creationLibrary?.works, !works.isEmpty {
+                ForEach(works) { work in
+                    Button {
+                        openWork(work)
+                    } label: {
+                        Label(work.name, systemImage: "square.stack")
+                            .frame(minHeight: 36, alignment: .leading)
+                    }
+                    .disabled(editingLocked)
+                    .accessibilityIdentifier("creationLibraryWork-\(work.name)")
+                    .swipeActions {
+                        Button("删除", role: .destructive) { deleteWork(work.id) }
+                            .disabled(editingLocked)
+                    }
+                }
+            } else {
+                Text("尚无已保存作品").foregroundStyle(.secondary)
+            }
+            Text("作品只保存步骤和参数，不保存连接、计数或运行状态。打开时绑定当前目标。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -175,13 +238,28 @@ struct CreationsView: View {
                     Button("设备按键 \(name)") { trigger = .buttonPressed(name: name) }
                         .accessibilityIdentifier("creationTriggerOption-button-\(name)")
                 }
+                if let motion = device.capabilities.acceleration, motion.unit == "g",
+                   (motion.minimumHz...motion.maximumHz).contains(10) {
+                    Button("摇晃设备") { trigger = .shake(threshold: 0.35) }
+                        .accessibilityIdentifier("creationTriggerOption-shake")
+                }
             } label: {
                 LabeledContent("触发方式", value: triggerTitle(trigger)).frame(minHeight: 32)
             }
             .disabled(editingLocked)
             .accessibilityIdentifier("creationTriggerPicker")
-            Text(trigger == .manual ? "手机手动触发不会伪造设备按键事件。" : "只接收运行后、当前设备当前连接的新按键事件。")
+            if case .shake(let threshold) = trigger {
+                Stepper(value: Binding(get: { threshold }, set: { trigger = .shake(threshold: $0) }), in: 0.2...2, step: 0.05) {
+                    Text("摇晃阈值：\(threshold.formatted(.number.precision(.fractionLength(2)))) g")
+                }
+                .disabled(editingLocked)
+                .accessibilityIdentifier("creationShakeThreshold")
+                Text("运行时自动采集加速度；晃动达到阈值触发，回落后才会再次触发。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text(trigger == .manual ? "手机手动触发不会伪造设备按键事件。" : "只接收运行后、当前设备当前连接的新按键事件。")
                 .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -222,8 +300,27 @@ struct CreationsView: View {
                     Text("\(display.textEncoding == .ascii ? "ASCII" : "UTF-8") · 最多 \(display.maximumTextBytes) 字节；显示动作等待设备执行确认。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            } else if action.kind == .incrementCounter {
+                Text("在手机端将当前作品计数增加 1，再继续下一个积木。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if action.kind == .wait {
+                Stepper(value: binding.waitSeconds, in: 0.1...10, step: 0.1) {
+                    Text("等待：\(action.waitSeconds.formatted(.number.precision(.fractionLength(1)))) 秒")
+                }
+                .disabled(editingLocked)
+                .accessibilityIdentifier("creationWait-\(index)")
+                Text("等待发生在手机端，停止作品会取消等待。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if action.kind == .counterAtLeast {
+                Stepper(value: binding.minimumCounter, in: 1...100) {
+                    Text("当前计数至少：\(action.minimumCounter)")
+                }
+                .disabled(editingLocked)
+                .accessibilityIdentifier("creationMinimumCounter-\(index)")
+                Text("不满足时跳过本轮后续积木；先添加“手机计数 +1”才能逐次达到阈值。")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
-                Text("在手机端将当前作品计数增加 1，再继续下一个动作。")
+                Text("清空当前目标的显示内容，等待设备确认后继续。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             HStack {
@@ -241,7 +338,7 @@ struct CreationsView: View {
             }
             .buttonStyle(.bordered)
         } header: {
-            Text("做 · \(index + 1). \(action.kind == .displayText ? "显示文字" : "手机计数 +1")")
+            Text("\(action.kind == .counterAtLeast ? "如果" : "做") · \(index + 1). \(action.kind.title)")
                 .accessibilityIdentifier("creationAction-\(index)")
         }
     }
@@ -254,9 +351,22 @@ struct CreationsView: View {
             .accessibilityIdentifier(id)
     }
 
+    private func compactMetric(_ title: String, value: String, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(id)
+    }
+
     private func startCreation() {
         focusedTextID = nil
         editorError = nil
+        saveMessage = nil
         let definition = CreationDefinition(id: draftID, name: name, targetID: device.descriptor.id,
                                             when: trigger, actions: actions.map(\.definition))
         let targetID = device.descriptor.id
@@ -302,6 +412,22 @@ struct CreationsView: View {
         trigger = .manual
         actions = []
         editorError = nil
+        saveMessage = nil
+        scrollTo("library")
+    }
+
+    private func appendAction(_ kind: CreationActionDraft.Kind) {
+        guard !editingLocked, actions.count < 8 else { return }
+        focusedTextID = nil
+        let draft = CreationActionDraft(kind: kind, color: defaultColor)
+        actions.append(draft)
+        saveMessage = nil
+        scrollTo(draft.id.uuidString)
+    }
+
+    private func scrollTo(_ target: String) {
+        scrollTarget = target
+        scrollRevision = UUID()
     }
 
     private func fillExample(counter: Bool) {
@@ -315,6 +441,39 @@ struct CreationsView: View {
         actions = example.actions.map(CreationActionDraft.init)
     }
 
+    private func saveDraft() {
+        focusedTextID = nil
+        editorError = nil
+        guard let library = model.creationLibrary else {
+            editorError = model.creationLibraryError ?? "本机作品库不可用"
+            return
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !actions.isEmpty else {
+            editorError = "请先填写作品名称并添加积木"
+            return
+        }
+        let definition = CreationDefinition(id: draftID, name: trimmed, targetID: device.descriptor.id,
+                                            when: trigger, actions: actions.map(\.definition))
+        do { try library.save(definition); name = trimmed; saveMessage = "已保存到本机" }
+        catch { editorError = "保存失败：\(error.localizedDescription)" }
+    }
+
+    private func openWork(_ work: SavedCreation) {
+        guard !editingLocked else { return }
+        newDraft()
+        draftID = work.id
+        name = work.name
+        trigger = work.when
+        actions = work.actions.map(CreationActionDraft.init)
+        scrollTo("draft")
+    }
+
+    private func deleteWork(_ id: String) {
+        do { try model.creationLibrary?.delete(id: id) }
+        catch { editorError = "删除失败：\(error.localizedDescription)" }
+    }
+
     private func moveAction(_ id: UUID, offset: Int) {
         guard !editingLocked, let index = actions.firstIndex(where: { $0.id == id }),
               actions.indices.contains(index + offset) else { return }
@@ -325,6 +484,7 @@ struct CreationsView: View {
         switch trigger {
         case .manual: return "手机手动触发"
         case .buttonPressed(let name): return "设备按键 \(name)"
+        case .shake: return "摇晃设备"
         }
     }
 
@@ -340,13 +500,26 @@ struct CreationsView: View {
 }
 
 private struct CreationActionDraft: Identifiable {
-    enum Kind { case displayText, incrementCounter }
+    enum Kind {
+        case displayText, incrementCounter, clearDisplay, wait, counterAtLeast
+        var title: String {
+            switch self {
+            case .displayText: return "显示文字"
+            case .incrementCounter: return "手机计数 +1"
+            case .clearDisplay: return "清屏"
+            case .wait: return "等待"
+            case .counterAtLeast: return "计数至少"
+            }
+        }
+    }
     enum Source { case literal, counter }
     let id = UUID()
     var kind: Kind
     var source: Source = .literal
     var text = ""
     var color: DisplayColor = .white
+    var waitSeconds = 0.5
+    var minimumCounter = 1
 
     init(kind: Kind, color: DisplayColor = .white) {
         self.kind = kind
@@ -354,19 +527,32 @@ private struct CreationActionDraft: Identifiable {
     }
 
     init(_ action: CreationAction) {
-        kind = action.blockID == .incrementCounter ? .incrementCounter : .displayText
-        if case .text(let binding, let color) = action.input {
+        switch action.blockID {
+        case .incrementCounter: kind = .incrementCounter
+        case .clearDisplay: kind = .clearDisplay
+        case .wait: kind = .wait
+        case .counterAtLeast: kind = .counterAtLeast
+        default: kind = .displayText
+        }
+        switch action.input {
+        case .text(let binding, let color):
             self.color = color
             switch binding {
             case .literal(let text): self.text = text
             case .number: source = .counter
             }
+        case .wait(let seconds): waitSeconds = seconds
+        case .minimumCounter(let value): minimumCounter = value
+        case .none: break
         }
     }
 
     var definition: CreationAction {
         switch kind {
         case .incrementCounter: return CreationAction(blockID: .incrementCounter)
+        case .clearDisplay: return CreationAction(blockID: .clearDisplay)
+        case .wait: return CreationAction(blockID: .wait, input: .wait(seconds: waitSeconds))
+        case .counterAtLeast: return CreationAction(blockID: .counterAtLeast, input: .minimumCounter(minimumCounter))
         case .displayText:
             return CreationAction(blockID: .displayText,
                                   input: .text(source == .literal ? .literal(text) : .number(prefix: ""), color: color))

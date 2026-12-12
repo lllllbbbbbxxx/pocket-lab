@@ -5,6 +5,7 @@ import LabCore
 struct ExperimentsView: View {
     let device: any DeviceAdapter
     let executor: BlockExecutor
+    let creationRunner: CreationRunner
     @State private var text = "Hello"
     @State private var color: DisplayColor = .white
     @State private var screenStatus = "尚未发送"
@@ -198,12 +199,18 @@ struct ExperimentsView: View {
 
     private func motionSection(_ capability: AccelerationCapability) -> some View {
         let motion = device.motion
+        let ownedByCreation = (creationRunner.ownsMotionStream && creationRunner.definition?.targetID == device.descriptor.id)
+            || creationRunner.motionStartPending
         return Section {
             Stepper("目标采样率：\(targetHz) Hz", value: $targetHz, in: capability.minimumHz...capability.maximumHz)
-                .disabled(motion?.isStreaming == true || motionBusy)
+                .disabled(motion?.isStreaming == true || motionBusy || ownedByCreation)
             Button(motion?.isStreaming == true ? "停止采集" : "开始采集") { performMotion() }
-                .disabled(!ready || motionBusy)
+                .disabled(!ready || motionBusy || ownedByCreation)
                 .accessibilityIdentifier("toggleIMU")
+            if ownedByCreation {
+                Text("摇晃作品正在使用运动采集；先在作品页停止运行，再从实验页操作。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Text(motionStatus).font(.subheadline).accessibilityIdentifier("motionStatus")
             Chart {
                 ForEach(motion?.samples ?? []) { sample in
