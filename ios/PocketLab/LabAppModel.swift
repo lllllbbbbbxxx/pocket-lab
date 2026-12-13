@@ -120,8 +120,15 @@ final class LabAppModel {
         discoveryState = .idle
     }
 
-    func connectDiscovered(_ descriptor: DeviceDescriptor) {
+    func finishDiscovery() {
         stopScan()
+        discoveredDevices = []
+        discoveryMode = nil
+        discoveryError = nil
+    }
+
+    func connectDiscovered(_ descriptor: DeviceDescriptor) {
+        finishDiscovery()
         do {
             let adapter: any DeviceAdapter
             if let existing = try? registry.adapter(for: descriptor.id) {
@@ -144,6 +151,7 @@ final class LabAppModel {
     }
 
     func addMockEInk() {
+        finishDiscovery()
         let count = devices.filter { $0.descriptor.name.hasPrefix("Mock E-Ink") }.count
         let descriptor = DeviceDescriptor(id: UUID(), name: count == 0 ? "Mock E-Ink" : "Mock E-Ink \(count + 1)", isMock: true)
         let adapter = MockEInkAdapter(descriptor: descriptor, backend: MockEInkDevice())

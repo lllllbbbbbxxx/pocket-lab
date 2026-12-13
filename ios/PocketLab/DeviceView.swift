@@ -4,59 +4,121 @@ import LabCore
 struct DeviceView: View {
     let model: LabAppModel
 
+    @State private var showingDetails = false
+
     var body: some View {
         VStack(spacing: 0) {
             if let device = model.selectedDevice { TargetSummary(device: device) }
             List {
-                Section {
-                    Text("把手机里的想法，变成硬件上的反馈。")
-                        .font(.headline)
-                    Text("每台设备声明自己的能力。选择目标后，实验页只显示它支持的功能。")
-                        .foregroundStyle(.secondary)
+                if let device = model.selectedDevice {
+                    connectionSection(device)
+                    registeredDevicesSection
                 }
-                Section("添加与发现设备") {
-                    Button(action: model.chooseBluetooth) {
-                        Label("使用真实蓝牙设备", systemImage: "antenna.radiowaves.left.and.right")
-                            .frame(minHeight: 32)
-                    }
-                    .accessibilityIdentifier("chooseReal")
-                    Button(action: model.chooseMock) {
-                        Label("使用模拟设备", systemImage: "desktopcomputer")
-                            .frame(minHeight: 32)
-                    }
-                    .accessibilityIdentifier("chooseMock")
-                    Button(action: model.addMockEInk) {
-                        Label("添加虚拟墨水屏", systemImage: "rectangle.portrait")
-                            .frame(minHeight: 32)
-                    }
-                    .accessibilityIdentifier("addMockEInk")
-                    Text("切换目标不会断开其他设备。每次操作只发送给顶部显示的目标。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                if model.discoveryMode != nil {
+                    discoverySection
+                } else {
+                    addDeviceSections
                 }
-                if model.discoveryMode != nil { discoverySection }
-                if !model.devices.isEmpty { registeredDevicesSection }
-                if let device = model.selectedDevice { selectedDeviceSections(device) }
                 if let error = model.discoveryError {
-                    Section {
-                        Text(error).foregroundStyle(.red).accessibilityIdentifier("connectionError")
-                    }
-                }
-                Section {
-                    Text("虚拟设备用于软件测试。真实 BLE、实体屏幕和传感器仍须用真实硬件单独验收。")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("connectionError") }
                 }
             }
             .clipped()
         }
-        .navigationTitle("Pocket Lab")
+        .navigationTitle(model.selectedDevice == nil ? "Pocket Lab" : "设备")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showingDetails) {
+            if let device = model.selectedDevice {
+                List { deviceDetails(device) }
+                    .navigationTitle(device.descriptor.name)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var addDeviceSections: some View {
+        if model.selectedDevice == nil {
+            welcome
+        } else {
+            Section("添加设备") {
+                Button(action: findBluetooth) {
+                    Label("扫描蓝牙设备", systemImage: "antenna.radiowaves.left.and.right")
+                }.accessibilityIdentifier("chooseReal")
+            }
+        }
+        Section("模拟设备") {
+            Button(action: model.chooseMock) {
+                option("模拟 StickS3", "试用彩屏、按键和运动采集", icon: "cpu", tint: .indigo)
+            }
+            .accessibilityIdentifier("chooseMock")
+            Button(action: model.addMockEInk) {
+                option("添加虚拟墨水屏", "体验黑白文字与延迟刷新", icon: "rectangle.portrait", tint: .teal)
+            }
+            .accessibilityIdentifier("addMockEInk")
+        }
+    }
+
+    private func findBluetooth() {
+        model.chooseBluetooth()
+        model.scan()
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: "iphone")
+                Image(systemName: "wave.3.right").font(.title2).foregroundStyle(.blue)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11).fill(Color.indigo.gradient)
+                        .frame(width: 72, height: 49)
+                    HStack(spacing: 10) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            Capsule().fill(.white).frame(width: 6, height: 13)
+                        }
+                    }
+                }
+            }
+            .font(.system(size: 54, weight: .medium))
+            .padding(.vertical, 14)
+            .accessibilityHidden(true)
+            Text("连接你的设备").font(.title2.bold())
+            Text("打开设备电源，靠近手机。").foregroundStyle(.secondary).font(.subheadline)
+            Button(action: findBluetooth) {
+                Label("扫描蓝牙设备", systemImage: "antenna.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .padding(.top, 10)
+            .accessibilityIdentifier("chooseReal")
+        }
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 14)
+    }
+
+    private func option(_ title: String, _ detail: String, icon: String, tint: Color) -> some View {
+        HStack(spacing: 12) {
+            LabSymbol(name: icon, color: tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).foregroundStyle(Color.primary)
+                Text(detail).font(.footnote).foregroundStyle(Color(uiColor: .secondaryLabel))
+            }
+            Spacer()
+            Image(systemName: "plus.circle").accessibilityHidden(true)
+        }
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
     }
 
     private var discoverySection: some View {
-        Section("发现设备 · \(model.discoveryName)") {
+        Section(model.discoveryName) {
             if model.discoveryState == .scanning {
-                Button("停止扫描", action: model.stopScan).accessibilityIdentifier("stopScan")
-                HStack { ProgressView(); Text("正在扫描兼容设备，最多 10 秒…") }
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text("扫描中…").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("停止扫描", action: model.stopScan).accessibilityIdentifier("stopScan")
+                }
             } else {
                 Button("扫描设备", action: model.scan).accessibilityIdentifier("scan")
             }
@@ -64,24 +126,26 @@ struct DeviceView: View {
                 Button { model.connectDiscovered(descriptor) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(descriptor.name)
-                        Text(descriptor.isMock ? "模拟设备 · 本机协议回路" : "BLE · 点击连接这台设备")
+                        Text(descriptor.isMock ? "模拟设备 · 轻点连接" : "蓝牙设备 · 轻点连接")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(minHeight: 40)
                 }
                 .accessibilityIdentifier("connectDevice")
             }
+            Button("返回设备列表", action: model.finishDiscovery)
+                .accessibilityIdentifier("cancelDiscovery")
         }
     }
 
     private var registeredDevicesSection: some View {
-        Section("选择操作目标") {
+        Section("我的设备") {
             ForEach(model.devices, id: \.descriptor.id) { device in
                 Button { model.selectDevice(device.descriptor.id) } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(device.descriptor.name)
-                            Text(device.state.label).font(.caption).foregroundStyle(.secondary)
+                            Text(device.state.label).font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
                         }
                         Spacer()
                         if model.selectedDeviceID == device.descriptor.id {
@@ -98,8 +162,16 @@ struct DeviceView: View {
     }
 
     @ViewBuilder
-    private func selectedDeviceSections(_ device: any DeviceAdapter) -> some View {
-        Section("当前目标连接") {
+    private func connectionSection(_ device: any DeviceAdapter) -> some View {
+        Section("当前设备") {
+            Button { showingDetails = true } label: {
+                HStack {
+                    Label("设备能力与可用积木", systemImage: "square.grid.2x2")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("deviceDetails")
             if let error = device.lastError ?? model.connectionErrors[device.descriptor.id] {
                 Text(error).foregroundStyle(.red).accessibilityIdentifier("connectionError")
                 Text("检查设备状态后，可以在此重新连接。").font(.footnote).foregroundStyle(.secondary)
@@ -109,10 +181,14 @@ struct DeviceView: View {
                     .accessibilityIdentifier("reconnectDevice")
             }
             if device.state != .idle {
-                Button("断开 / 取消连接", role: .destructive) { model.disconnectTarget(device.descriptor.id) }
+                Button(isConnecting(device.state) ? "取消连接" : "断开连接", role: .destructive) { model.disconnectTarget(device.descriptor.id) }
                     .accessibilityIdentifier("disconnect")
             }
         }
+    }
+
+    @ViewBuilder
+    private func deviceDetails(_ device: any DeviceAdapter) -> some View {
         Section("设备能力") {
             if let display = device.capabilities.display {
                 LabeledContent("显示尺寸", value: "\(display.width) × \(display.height)")
@@ -133,8 +209,12 @@ struct DeviceView: View {
             }
         }
         let available = BlockCatalog.standard.filter { definition in
-            definition.requiredCapabilities.allSatisfy { device.capabilities.supports($0) }
-                && (definition.id != .clearDisplay || device.capabilities.display?.supportsClear == true)
+            guard definition.requiredCapabilities.allSatisfy({ device.capabilities.supports($0) }) else { return false }
+            if definition.id == .clearDisplay { return device.capabilities.display?.supportsClear == true }
+            if let tool = DisplayTool.allCases.first(where: { $0.blockID == definition.id }) {
+                return device.capabilities.display?.availableTools.contains(tool) == true
+            }
+            return true
         }
         if !available.isEmpty {
             Section("可用积木") {

@@ -14,60 +14,76 @@ struct ConsoleView: View {
         examples.contains(command) ? command : examples.first
     }
 
+    private enum Filter: String, CaseIterable {
+        case all = "全部", connection = "连接", errors = "错误"
+
+        func includes(_ entry: LogEntry) -> Bool {
+            switch self {
+            case .all: return true
+            case .connection: return entry.direction == "STATE"
+            case .errors: return entry.isFailure
+            }
+        }
+    }
+
+    @State private var filter = Filter.all
+    @State private var confirmClear = false
+
     var body: some View {
         VStack(spacing: 0) {
             TargetSummary(device: device)
             List {
-                if device.diagnosticActions.contains(.ping) {
-                    Section("连接与延迟") {
-                        if device.descriptor.isMock { Text("模拟设备日志 · 不代表真实 BLE 性能").foregroundStyle(.orange) }
-                        Button("发送 Ping", action: performPing)
-                            .disabled(device.state != .ready || pingBusy)
-                            .accessibilityIdentifier("ping")
-                        Text(pingStatus).accessibilityIdentifier("pingStatus")
-                    }
-                }
-                if let action = selectedExample {
-                    Section("基础指令示例") {
-                        Picker("操作", selection: $command) {
-                            ForEach(examples, id: \.self) { Text($0.title).tag($0) }
+                if device.diagnosticActions.contains(.ping) || selectedExample != nil {
+                    Section("设备诊断") {
+                        if device.diagnosticActions.contains(.ping) {
+                            HStack {
+                                Text(pingStatus).font(.subheadline).accessibilityIdentifier("pingStatus")
+                                Spacer()
+                                Button("发送 Ping", action: performPing)
+                                    .buttonStyle(.bordered)
+                                    .disabled(device.state != .ready || pingBusy)
+                                    .accessibilityIdentifier("ping")
+                            }
                         }
-                        Text(exampleDescription(action)).font(.caption).foregroundStyle(.secondary)
-                        Button("执行基础指令") { performDiagnostic(action) }
-                            .disabled(device.state != .ready || commandBusy)
-                            .accessibilityIdentifier("primitiveCommand")
-                        Text(commandResult).font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                }
-                Section {
-                    ShareLink(item: device.exportLogs()) {
-                        Label("分享日志", systemImage: "square.and.arrow.up")
-                    }
-                    .accessibilityIdentifier("shareLogs")
-                    Button("清空日志", role: .destructive, action: device.clearLogs)
-                        .accessibilityIdentifier("clearLogs")
-                } footer: {
-                    Text("最多保留 300 条。日志带有设备来源、连接代号、时间、方向、消息 ID 与执行结果；可能包含你的实验输入。")
-                }
-                Section("设备日志（\(device.logs.count) / 300）") {
-                    ForEach(Array(device.logs.reversed())) { record in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(record.entry.timestamp.formatted(date: .omitted, time: .standard))  \(record.entry.direction)  \(record.entry.type)")
-                                .font(.caption.bold())
-                            Text("\(record.source.isMock ? "模拟" : "真实") · \(record.source.deviceID.uuidString) · 连接 \(record.source.generation)")
-                                .foregroundStyle(.secondary)
-                            Text("ID: \(record.entry.messageID ?? "—")").foregroundStyle(.secondary)
-                            Text(record.entry.message)
+                        if let action = selectedExample {
+                            DisclosureGroup("基础指令示例") {
+                                Picker("操作", selection: $command) {
+                                    ForEach(examples, id: \.self) { Text($0.title).tag($0) }
+                                }
+                                Text(exampleDescription(action)).font(.footnote).foregroundStyle(.secondary)
+                                Button("执行基础指令") { performDiagnostic(action) }
+                                    .disabled(device.state != .ready || commandBusy)
+                                    .accessibilityIdentifier("primitiveCommand")
+                                Text(commandResult).font(.caption.monospaced()).textSelection(.enabled)
+                            }
                         }
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .accessibilityElement(children: .combine)
                     }
                 }
+                logSection
             }
             .clipped()
         }
         .navigationTitle("控制台")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    let export = device.exportLogs()
+                    ShareLink(item: export.split(separator: "\n").prefix(2).joined(separator: "\n")) {
+                        Label("分享摘要", systemImage: "doc.plaintext")
+                    }
+                    ShareLink(item: export) {
+                        Label("分享完整日志", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("shareLogs")
+                    Button("清空日志", role: .destructive) { confirmClear = true }
+                        .accessibilityIdentifier("clearLogs")
+                } label: { Label("日志操作", systemImage: "ellipsis.circle") }
+                .confirmationDialog("清空当前设备的全部日志？", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("清空全部日志", role: .destructive, action: device.clearLogs)
+                }
+            }
+        }
         .onAppear { if let first = examples.first, !examples.contains(command) { command = first } }
         .onChange(of: device.generation) { _, _ in
             pingBusy = false
@@ -82,6 +98,50 @@ struct ConsoleView: View {
                 pingStatus = "连接已中断，请重新测量"
                 commandResult = "连接已中断，请重新执行"
             }
+        }
+    }
+
+    private var logSection: some View {
+        let logs = device.logs.reversed().filter { filter.includes($0.entry) }
+        return Section {
+            Picker("日志筛选", selection: $filter) {
+                ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("logFilter")
+            if logs.isEmpty {
+                Text("暂无\(filter == .all ? "" : filter.rawValue)记录").foregroundStyle(.secondary)
+            }
+            ForEach(logs) { record in
+                NavigationLink {
+                    List {
+                        Section("来源") {
+                            LabeledContent("类型", value: record.source.isMock ? "模拟" : "真实")
+                            LabeledContent("连接代号", value: "\(record.source.generation)")
+                            Text(record.source.deviceID.uuidString)
+                        }
+                        Section("原始记录") { Text(record.entry.line).font(.footnote.monospaced()) }
+                    }
+                    .textSelection(.enabled)
+                    .navigationTitle("日志详情")
+                    .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(record.entry.direction).bold()
+                                .foregroundStyle(Filter.errors.includes(record.entry) ? Color.red : .blue)
+                            Text(record.entry.type)
+                            Spacer()
+                            Text(record.entry.timestamp.formatted(date: .omitted, time: .standard))
+                        }
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text(record.entry.summary).font(.subheadline).lineLimit(2)
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+        } header: { Text("设备日志 · \(logs.count) 条") } footer: {
+            Text("保留最近 300 条。完整日志包含所有分类，可能含有设备标识和输入内容。")
         }
     }
 

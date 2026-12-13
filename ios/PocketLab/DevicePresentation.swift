@@ -1,32 +1,63 @@
 import SwiftUI
 import LabCore
 
-/// 固定显示操作目标，滚动页面也不会丢失设备归属。
-struct TargetSummary: View {
-    let device: any DeviceAdapter
+struct LabSymbol: View {
+    let name: String
+    var color: Color = .blue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(device.descriptor.name)
-                .font(.headline)
-                .accessibilityIdentifier("targetDevice")
-            LabeledContent("状态", value: device.state.label)
-                .font(.subheadline)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("连接状态")
-                .accessibilityValue(device.state.label)
-                .accessibilityIdentifier("connectionState")
-            if device.descriptor.isMock {
-                Text("模拟数据 · 未连接真实硬件")
-                    .font(.caption).foregroundStyle(.orange)
-                    .accessibilityIdentifier("mockBanner")
+        Image(systemName: name)
+            .font(.body.weight(.medium))
+            .foregroundStyle(color)
+            .frame(width: 36, height: 36)
+            .background(color.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
+            .accessibilityHidden(true)
+    }
+}
+
+/// 目标始终可见，模拟身份与连接状态分别呈现。
+struct TargetSummary: View {
+    let device: any DeviceAdapter
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        layout {
+            HStack(spacing: 8) {
+                Image(systemName: device.descriptor.isMock ? "desktopcomputer" : "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(.tint).accessibilityHidden(true)
+                Text(device.descriptor.isMock ? device.descriptor.name.replacingOccurrences(of: " 模拟设备", with: "") : device.descriptor.name)
+                    .font(.subheadline.bold())
+                    .accessibilityLabel(device.descriptor.name)
+                    .accessibilityIdentifier("targetDevice")
+                if device.descriptor.isMock {
+                    Text("模拟").font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.quaternary, in: Capsule())
+                        .accessibilityIdentifier("mockBanner")
+                }
             }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+            HStack(spacing: 6) {
+                Circle().fill(device.state == .ready ? Color.green : isConnecting(device.state) ? .orange : .secondary)
+                    .frame(width: 7, height: 7)
+                Text(device.state.label).font(.footnote)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("连接状态")
+            .accessibilityValue(device.state.label)
+            .accessibilityIdentifier("connectionState")
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
         .background(.background)
     }
+}
+
+extension DisplayCapability {
+    var availableTools: [DisplayTool] { DisplayTool.allCases.filter { tools.contains($0) } }
 }
 
 extension DisplayColor {
