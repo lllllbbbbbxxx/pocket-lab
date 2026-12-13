@@ -49,6 +49,7 @@ struct DeviceView: View {
             .clipped()
         }
         .navigationTitle("Pocket Lab")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var discoverySection: some View {
