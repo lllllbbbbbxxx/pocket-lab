@@ -13,7 +13,7 @@ struct PocketLabApp: App {
                     .tabItem { Label("设备", systemImage: "iphone.radiowaves.left.and.right") }
                 NavigationStack {
                     if let device = model.selectedDevice {
-                        ExperimentsView(device: device, executor: model.executor)
+                        ExperimentsView(device: device, executor: model.executor, creationRunner: model.creationRunner)
                             .id(device.descriptor.id)
                     } else {
                         ContentUnavailableView("先选择设备", systemImage: "antenna.radiowaves.left.and.right", description: Text("前往设备页连接设备，或添加一台虚拟墨水屏。"))

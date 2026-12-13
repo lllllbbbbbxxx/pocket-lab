@@ -10,6 +10,8 @@ final class LabAppModel {
     let registry: DeviceRegistry
     let executor: BlockExecutor
     let creationRunner: CreationRunner
+    let creationLibrary: CreationLibrary?
+    let creationLibraryError: String?
     private(set) var selectedDeviceID: UUID? {
         didSet {
             guard oldValue != selectedDeviceID else { return }
@@ -48,6 +50,14 @@ final class LabAppModel {
         self.registry = registry
         executor = BlockExecutor(registry: registry)
         creationRunner = CreationRunner(registry: registry, executor: executor)
+        do {
+            let fileURL = URL.applicationSupportDirectory.appendingPathComponent("PocketLab/creations.json")
+            creationLibrary = try CreationLibrary(fileURL: fileURL)
+            creationLibraryError = nil
+        } catch {
+            creationLibrary = nil
+            creationLibraryError = "作品库读取失败：\(error.localizedDescription)。原文件未被覆盖。"
+        }
         if ProcessInfo.processInfo.arguments.contains("--mock") { chooseMock() }
     }
 

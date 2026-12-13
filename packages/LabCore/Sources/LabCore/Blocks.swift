@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-public enum BlockID: String, CaseIterable, Hashable, Sendable {
-    case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter
+public enum BlockID: String, CaseIterable, Hashable, Codable, Sendable {
+    case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter, wait, counterAtLeast
 }
 public enum BlockKind: String, Sendable { case trigger, condition, action, data }
 public enum BlockExecutionLocation: String, Hashable, Sendable { case app, device }
@@ -26,8 +26,8 @@ public struct BlockDefinition: Identifiable, Sendable {
     public let resultDescription: String
     public let errorDescriptions: [String]
 }
-public enum BlockInput: Sendable { case none, displayText(text: String, color: DisplayColor), sampleRate(Int) }
-public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int), counter(Int) }
+public enum BlockInput: Sendable { case none, displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
+public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
 public struct BlockResult: Sendable {
     public let blockID: BlockID
     public let targetID: UUID
@@ -38,7 +38,16 @@ public enum BlockCatalog {
         BlockDefinition(id: .incrementCounter, name: "计数加一", description: "将本次作品的手机计数值加一。", category: "手机计算", kind: .action,
             input: [], output: [BlockField(name: "counter", type: "Int", description: "增加后的本次作品计数", required: true)],
             requiredCapabilities: [], executionLocations: [.app], constraints: ["必须提供本次作品上下文；整数不能溢出"],
-            resultDescription: "返回增加后的计数，不发送硬件指令", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "整数溢出", "操作已取消"])
+            resultDescription: "返回增加后的计数，不发送硬件指令", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "整数溢出", "操作已取消"]),
+        BlockDefinition(id: .wait, name: "等待", description: "在手机上等待指定时间后继续。", category: "手机控制", kind: .action,
+            input: [BlockField(name: "seconds", type: "Double", description: "等待秒数", required: true)], output: [],
+            requiredCapabilities: [], executionLocations: [.app], constraints: ["0.1…10秒；停止时取消等待"],
+            resultDescription: "等待完成", errorDescriptions: ["秒数无效", "操作已取消"]),
+        BlockDefinition(id: .counterAtLeast, name: "计数至少", description: "计数不足时跳过本轮剩余动作。", category: "手机判断", kind: .condition,
+            input: [BlockField(name: "minimum", type: "Int", description: "最低计数", required: true)],
+            output: [BlockField(name: "matched", type: "Bool", description: "条件是否满足", required: true)],
+            requiredCapabilities: [], executionLocations: [.app], constraints: ["阈值1…100；条件不满足不计完整完成"],
+            resultDescription: "返回条件结果", errorDescriptions: ["缺少上下文", "阈值无效", "操作已取消"])
     ]
     public static let standard: [BlockDefinition] = [
         BlockDefinition(id: .displayText, name: "显示文字", description: "将文字交给指定设备，等待设备完成显示。", category: "显示", kind: .action,
@@ -91,6 +100,14 @@ public enum BlockCatalog {
         if blockID == .incrementCounter, let context {
             return BlockResult(blockID: blockID, targetID: targetID, output: .counter(try context.increment()))
         }
+        if blockID == .counterAtLeast, let context, case .minimumCounter(let minimum) = input {
+            return BlockResult(blockID: blockID, targetID: targetID, output: .condition(context.counter >= minimum))
+        }
+        if blockID == .wait, case .wait(let seconds) = input {
+            try await Task.sleep(for: .seconds(seconds))
+            try CapabilityValidation.checkCancellation()
+            return BlockResult(blockID: blockID, targetID: targetID, output: .completed)
+        }
         let adapter = try registry.adapter(for: targetID)
         let operation = try operation(for: blockID, input: input)
         let generation = adapter.generation
@@ -105,6 +122,18 @@ public enum BlockCatalog {
         let adapter = try registry.adapter(for: targetID)
         if blockID == .incrementCounter {
             guard case .none = input, context != nil else { throw DeviceArchitectureError.invalidParameter("计数动作需要上下文且无输入参数") }
+            return
+        }
+        if blockID == .counterAtLeast {
+            guard case .minimumCounter(let minimum) = input, context != nil, (1...100).contains(minimum) else {
+                throw DeviceArchitectureError.invalidParameter("计数条件需要上下文和1…100的阈值")
+            }
+            return
+        }
+        if blockID == .wait {
+            guard case .wait(let seconds) = input, seconds.isFinite, (0.1...10).contains(seconds) else {
+                throw DeviceArchitectureError.invalidParameter("等待时间需为0.1…10秒")
+            }
             return
         }
         try CapabilityValidation.validate(operation(for: blockID, input: input), adapter: adapter)

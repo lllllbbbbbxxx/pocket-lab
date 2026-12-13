@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CapabilityID: String, Hashable, Sendable { case display, buttons, acceleration }
-public enum DisplayColor: String, CaseIterable, Hashable, Sendable { case black, white, red, green, blue, yellow }
+public enum DisplayColor: String, CaseIterable, Hashable, Codable, Sendable { case black, white, red, green, blue, yellow }
 public enum TextEncoding: String, Sendable { case ascii, utf8 }
 public enum DisplayRefreshMode: String, Sendable { case immediate, explicitRefresh }
 
