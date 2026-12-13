@@ -1,0 +1,3 @@
+b4eef251228fd52289049a360a2f33070b4ac49f565cfe521f444716ade81a31  specs/stopwatch-acceptance.md
+9f21af979b508c1a7a76b8a8edc1d81ed60f7910db5e6f80b67052603b6c7ebd  packages/LabCore/Tests/LabCoreTests/StopwatchTests.swift
+3863d021cabd49619fb9b007edbf680d87d5897ed3b5c83d24d9321fa80796d7  ios/PocketLabUITests/StopwatchUITests.swift
