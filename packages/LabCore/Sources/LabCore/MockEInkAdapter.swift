@@ -149,6 +149,7 @@ import Observation
                 appendEvent(.displayRefreshed(text: backend.displayedText), epoch: epoch)
                 record("RX", message: "虚拟后端已确认刷新：\(backend.displayedText)", epoch: epoch)
                 return .completed
+            case .display(let action): throw DeviceArchitectureError.unsupportedOperation(action.tool.title)
             case .clearDisplay: throw DeviceArchitectureError.unsupportedOperation("clearDisplay")
             case .observeButtons: throw DeviceArchitectureError.unsupportedCapability(.buttons)
             case .startAcceleration, .stopAcceleration: throw DeviceArchitectureError.unsupportedCapability(.acceleration)

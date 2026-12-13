@@ -8,6 +8,7 @@ public enum DisplayRefreshMode: String, Sendable { case immediate, explicitRefre
 public struct DisplayCapability: Sendable {
     public let width: Int
     public let height: Int
+    public let tools: Set<DisplayTool>
     public let supportsClear: Bool
     public let textEncoding: TextEncoding
     public let supportedColors: Set<DisplayColor>
@@ -16,7 +17,8 @@ public struct DisplayCapability: Sendable {
     public let refreshMode: DisplayRefreshMode
     public init(width: Int, height: Int, supportsClear: Bool, textEncoding: TextEncoding,
                 supportedColors: Set<DisplayColor>, maximumTextBytes: Int,
-                minimumRefreshInterval: TimeInterval, refreshMode: DisplayRefreshMode) {
+                minimumRefreshInterval: TimeInterval, refreshMode: DisplayRefreshMode, tools: Set<DisplayTool> = []) {
+        self.tools = tools
         self.width = width; self.height = height; self.supportsClear = supportsClear
         self.textEncoding = textEncoding; self.supportedColors = supportedColors
         self.maximumTextBytes = maximumTextBytes; self.minimumRefreshInterval = minimumRefreshInterval
@@ -53,6 +55,7 @@ public struct DeviceCapabilities: Sendable {
 }
 public enum CapabilityOperation: Sendable {
     case displayText(text: String, color: DisplayColor)
+    case display(DisplayAction)
     case clearDisplay
     case observeButtons
     case startAcceleration(hz: Int)
@@ -203,6 +206,9 @@ public enum DeviceArchitectureError: Error, Equatable, LocalizedError {
             guard display.supportedColors.contains(color) else {
                 throw DeviceArchitectureError.invalidParameter("不支持颜色 \(color.rawValue)")
             }
+        case .display(let action):
+            guard let display = caps.display else { throw DeviceArchitectureError.unsupportedCapability(.display) }
+            try action.validate(on: display)
         case .clearDisplay:
             guard let display = caps.display else { throw DeviceArchitectureError.unsupportedCapability(.display) }
             guard display.supportsClear else { throw DeviceArchitectureError.unsupportedOperation("clearDisplay") }

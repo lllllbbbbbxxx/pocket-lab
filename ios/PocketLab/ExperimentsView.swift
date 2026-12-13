@@ -211,7 +211,7 @@ struct ExperimentsView: View {
                 Text("摇晃作品正在使用运动采集；先在作品页停止运行，再从实验页操作。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Text(motionStatus).font(.subheadline).accessibilityIdentifier("motionStatus")
+            Text(ownedByCreation ? (motion?.isStreaming == true ? "作品采集中" : "作品正在请求采集…") : motionStatus).font(.subheadline).accessibilityIdentifier("motionStatus")
             Chart {
                 ForEach(motion?.samples ?? []) { sample in
                     LineMark(x: .value("手机接收时间", sample.receivedAt), y: .value("加速度", sample.ax), series: .value("轴", "X"))

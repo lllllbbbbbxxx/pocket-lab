@@ -1,10 +1,10 @@
-# Pocket Lab V0.3 手机端积木预览
+# Pocket Lab V0.3.1 屏幕积木
 
 <img src="docs/brand/pocketlab-logo-horizontal.png" alt="Pocket Lab" width="560">
 
 面向硬件初学者的 iPhone 原生随身创意实验室：Less coding. More tinkering.。设备提供不同的能力，手机用功能积木探索和组合。StickS3 是第一种真实设备，目前通过 BLE 显示文字、接收实体按钮和三轴加速度；独立的 Mock E-Ink 用于验证另一种能力组合。两种模拟设备都明确标识来源，便于不接硬件时学习和测试。
 
-**本分支新增摇晃触发、手机等待、计数条件和本机作品库。** 这些积木继续使用 V0.2 的单设备执行器及现有 StickS3 固件，不增加 BLE 命令。先读 [V0.3 使用说明](docs/creations-v03.md) 和 [验证记录](docs/evidence/v0.3-validation.md)。V0.3 真机验收仍需在新版安装后执行。
+**「作品」新增画点、画线、画矩形和设置亮度，提供「像素机器人」与「摇晃计数」两个示例。** 这些积木继续使用 V0.2 的单设备执行器及现有 StickS3 固件，不增加 BLE 命令。先读 [V0.3 使用说明](docs/creations-v03.md) 和 [验证记录](docs/evidence/v0.3-validation.md)。V0.3.1 在本机模拟器测试，尚未在真机运行。
 
 V0.2 的 App 0.2.0/build3 已装到真实 iPhone，按键作品、计数器、原实验功能和超过 60 秒的运动采集已经由用户现场验证，详见 [V0.2 记录](docs/evidence/v0.2-validation.md)。V0.3 核心与模拟器结果单独记录；不能将旧版真机结论直接算作新版通过。
 
@@ -16,7 +16,7 @@ V0.2 的 App 0.2.0/build3 已装到真实 iPhone，按键作品、计数器、�
 
 进入“作品”，选择触发、添加执行动作、点击运行。模拟 A/B 在实验页操作；切换普通页签保持作品运行。计数器只需依次添加“手机计数 +1”和“显示文字”，文字来源选择“当前计数”。停止后不再处理按键。
 
-在设备页点“添加虚拟墨水屏”，它允许 UTF-8 文字、只提供黑白，没有按键和运动区块。作品选择“手机手动触发”，复用同一个显示积木；切换目标会停止作品。Mock E-Ink 不代表真实电子墨水屏已经兼容。本分支 `feat/v0.3-composable-creations` 基于 `feat/v0.2-when-do`，`main` 保留已验收基线，见 [版本管理规则](docs/version-control.md)。
+在设备页点“添加虚拟墨水屏”，它允许 UTF-8 文字、只提供黑白，没有按键和运动区块。作品选择“手机手动触发”，复用同一个显示积木；切换目标会停止作品。Mock E-Ink 不代表真实电子墨水屏已经兼容。本分支 `feat/display-blocks` 基于 `feat/v0.3-composable-creations`，`main` 保留已验收基线，见 [版本管理规则](docs/version-control.md)。
 
 最低 iOS 17，Swift Package 无第三方依赖。本机已验证 Xcode 26.0.1 / Swift 6.2 / iOS 26.0 SDK，基线在 iPhone 15 / iOS 27.3 与 StickS3 上进行过真实测试。真实入口不会自动回退模拟；硬件备份、个人签名和原始交接日志仅留在本机，详见[版本管理与证据边界](docs/version-control.md)。
 

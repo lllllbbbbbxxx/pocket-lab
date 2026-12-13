@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 public enum BlockID: String, CaseIterable, Hashable, Codable, Sendable {
+    case drawPixel, drawLine, drawRectangle, setBrightness
     case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter, wait, counterAtLeast
 }
 public enum BlockKind: String, Sendable { case trigger, condition, action, data }
@@ -26,7 +27,7 @@ public struct BlockDefinition: Identifiable, Sendable {
     public let resultDescription: String
     public let errorDescriptions: [String]
 }
-public enum BlockInput: Sendable { case none, displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
+public enum BlockInput: Sendable { case none, display(DisplayAction), displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
 public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
 public struct BlockResult: Sendable {
     public let blockID: BlockID
@@ -49,7 +50,7 @@ public enum BlockCatalog {
             requiredCapabilities: [], executionLocations: [.app], constraints: ["阈值1…100；条件不满足不计完整完成"],
             resultDescription: "返回条件结果", errorDescriptions: ["缺少上下文", "阈值无效", "操作已取消"])
     ]
-    public static let standard: [BlockDefinition] = [
+    public static let standard: [BlockDefinition] = DisplayTool.allCases.map(\.definition) + [
         BlockDefinition(id: .displayText, name: "显示文字", description: "将文字交给指定设备，等待设备完成显示。", category: "显示", kind: .action,
             input: [BlockField(name: "text", type: "String", description: "需要显示的文字", required: true),
                     BlockField(name: "color", type: "DisplayColor", description: "设备支持的文字颜色", required: true)],
@@ -141,6 +142,7 @@ public enum BlockCatalog {
     private func operation(for blockID: BlockID, input: BlockInput) throws -> CapabilityOperation {
         switch (blockID, input) {
         case (.displayText, .displayText(let text, let color)): return .displayText(text: text, color: color)
+        case (let id, .display(let action)) where id == action.tool.blockID: return .display(action)
         case (.clearDisplay, .none): return .clearDisplay
         case (.buttonEvents, .none): return .observeButtons
         case (.startAcceleration, .sampleRate(let hz)): return .startAcceleration(hz: hz)

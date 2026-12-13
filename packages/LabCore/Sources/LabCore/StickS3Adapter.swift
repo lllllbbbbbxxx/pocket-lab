@@ -57,7 +57,8 @@ import Observation
         let display: DisplayCapability? = info.supports("display.text") ? DisplayCapability(
             width: 240, height: 135, supportsClear: info.supports("display.clear"), textEncoding: .ascii,
             supportedColors: [.white, .red, .green, .blue, .yellow], maximumTextBytes: 160,
-            minimumRefreshInterval: 0, refreshMode: .immediate) : nil
+            minimumRefreshInterval: 0, refreshMode: .immediate,
+            tools: Set(DisplayTool.allCases.filter { info.supports($0.command) })) : nil
         let buttons = info.supports("button.pressed") ? ButtonCapability(names: ["A", "B"]) : nil
         let motion = ["imu.start", "imu.stop", "imu.sample"].allSatisfy(info.supports)
             ? AccelerationCapability(unit: "g", minimumHz: 1, maximumHz: 20, defaultHz: 10) : nil
@@ -131,6 +132,9 @@ import Observation
                 try await session.clearDisplay()
                 try verifyCompletion(epoch)
                 appendEvent(.displayRefreshed(text: ""), epoch: epoch)
+                output = .completed
+            case .display(let drawing):
+                _ = try await runDiagnostic(drawing.diagnosticRequest)
                 output = .completed
             case .observeButtons: output = .observingButtons
             case .startAcceleration(let hz):
@@ -345,6 +349,31 @@ private extension TransportEvent {
         case .discovering(let generation), .connected(let generation), .data(_, let generation),
              .disconnected(_, let generation), .failed(_, let generation): return generation
         case .discovered, .unavailable: return nil
+        }
+    }
+}
+
+private extension DisplayTool {
+    var command: String {
+        switch self {
+        case .pixel: return "display.pixel"
+        case .line: return "display.line"
+        case .rectangle: return "display.rect"
+        case .brightness: return "display.brightness"
+        }
+    }
+}
+
+private extension DisplayAction {
+    // Reuse the same validated, acknowledged wire path as the console.
+    var diagnosticRequest: DeviceDiagnosticRequest {
+        switch self {
+        case .pixel(let x, let y, let color): return .pixel(x: x, y: y, color: color)
+        case .line(let x, let y, let x2, let y2, let color):
+            return .line(x: x, y: y, x2: x2, y2: y2, color: color)
+        case .rectangle(let x, let y, let w, let h, let color, let filled):
+            return .rectangle(x: x, y: y, width: w, height: h, color: color, filled: filled)
+        case .brightness(let value): return .brightness(value)
         }
     }
 }

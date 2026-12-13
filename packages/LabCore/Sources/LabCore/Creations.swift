@@ -3,7 +3,7 @@ import Observation
 
 public enum CreationWhen: Equatable, Codable, Sendable { case buttonPressed(name: String), manual, shake(threshold: Double) }
 public enum TextBinding: Equatable, Codable, Sendable { case literal(String), number(prefix: String) }
-public enum CreationActionInput: Codable, Sendable { case none, text(TextBinding, color: DisplayColor), wait(seconds: Double), minimumCounter(Int) }
+public enum CreationActionInput: Codable, Sendable { case none, display(DisplayAction), text(TextBinding, color: DisplayColor), wait(seconds: Double), minimumCounter(Int) }
 public struct CreationAction: Codable, Sendable {
     public let blockID: BlockID
     public let input: CreationActionInput
@@ -81,6 +81,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
     public private(set) var skippedExecutionCount = 0
     public private(set) var lastCompletedActionCount = 0
     public private(set) var lastActionCount = 0
+    public private(set) var lastConfirmedDisplayAction: String?
     public private(set) var lastConfirmedText: String?
     public private(set) var lastError: String?
     public private(set) var isExecuting = false
@@ -156,6 +157,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
         context = CreationContext(); startedExecutionCount = 0; completedExecutionCount = 0
         skippedExecutionCount = 0
         lastCompletedActionCount = 0; lastActionCount = candidate.actions.count
+        lastConfirmedDisplayAction = nil
         lastConfirmedText = nil; lastError = nil; failureReason = nil; stopReason = nil
         queuedTriggers = 0; isExecuting = false
         buttonHighWater = nil
@@ -222,6 +224,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
     }
     private func resolved(_ input: CreationActionInput, context: CreationContext) -> BlockInput {
         switch input {
+        case .display(let action): return .display(action)
         case .none: return .none
         case .text(.literal(let text), let color): return .displayText(text: text, color: color)
         case .text(.number(let prefix), let color): return .displayText(text: prefix + String(context.counter), color: color)
@@ -306,8 +309,16 @@ public enum CreationError: Error, Equatable, LocalizedError {
                         skippedThisRound = true
                         break
                     }
-                    if action.blockID == .displayText, case .displayText(let text, _) = input { lastConfirmedText = text }
-                    if action.blockID == .clearDisplay { lastConfirmedText = "" }
+                    switch input {
+                    case .displayText(let text, _):
+                        lastConfirmedText = text
+                        lastConfirmedDisplayAction = text
+                    case .display(let drawing): lastConfirmedDisplayAction = drawing.tool.title
+                    case .none where action.blockID == .clearDisplay:
+                        lastConfirmedText = ""
+                        lastConfirmedDisplayAction = "清屏"
+                    default: break
+                    }
                 }
                 if !skippedThisRound { completedExecutionCount += 1 }
                 isExecuting = false

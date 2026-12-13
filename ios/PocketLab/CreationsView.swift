@@ -25,6 +25,10 @@ struct CreationsView: View {
     private var running: Bool { hasCurrentRun && runner.state == .running }
     private var starting: Bool { startToken != nil }
     private var editingLocked: Bool { running || starting }
+    private var supportsShake: Bool {
+        guard let motion = device.capabilities.acceleration else { return false }
+        return motion.unit == "g" && (motion.minimumHz...motion.maximumHz).contains(10)
+    }
     private var buttonNames: [String] { device.capabilities.buttons?.names ?? [] }
     private var allowedColors: [DisplayColor] {
         DisplayColor.allCases.filter { device.capabilities.display?.supportedColors.contains($0) == true }
@@ -55,9 +59,9 @@ struct CreationsView: View {
                     draftSection.id("draft")
                     executionSection.id("execution")
                     triggerSection
-                    ForEach($actions) { action in
-                        actionSection(action, index: actions.firstIndex(where: { $0.id == action.wrappedValue.id }) ?? 0)
-                            .id(action.wrappedValue.id.uuidString)
+                    ForEach(actions) { action in
+                        actionSection(binding(for: action), index: actions.firstIndex(where: { $0.id == action.id }) ?? 0)
+                            .id(action.id.uuidString)
                     }
                 }
                 .onChange(of: scrollRevision) { _, _ in
@@ -69,6 +73,24 @@ struct CreationsView: View {
         .navigationTitle("作品")
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu("填入示例") {
+                    if let display = device.capabilities.display, display.supportsClear,
+                       display.tools.isSuperset(of: DisplayTool.allCases),
+                       display.width >= 120, display.height >= 80,
+                       display.supportedColors.isSuperset(of: [.blue, .yellow, .white, .red]) {
+                        Button("像素机器人") { fillRobot(display) }
+                            .accessibilityIdentifier("creationRobot")
+                    }
+                    if supportsShake {
+                        Button("摇晃计数") { fillShake() }
+                    }
+                    Button("Hello：触发后显示文字") { fillExample(counter: false) }
+                    Button("计数器：计数 +1，然后显示") { fillExample(counter: true) }
+                }
+                .disabled(editingLocked || device.capabilities.display == nil)
+                .accessibilityIdentifier("填入示例")
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button(action: newDraft) { Label("新建空白草稿", systemImage: "square.and.pencil") }
                     .disabled(editingLocked)
@@ -93,10 +115,14 @@ struct CreationsView: View {
 
     private var addActionMenu: some View {
         Menu {
-            if device.capabilities.display != nil {
+            if let display = device.capabilities.display {
                 Button("显示文字") { appendAction(.displayText) }
                     .accessibilityIdentifier("creationAddAction-displayText")
-                if device.capabilities.display?.supportsClear == true {
+                ForEach(DisplayTool.allCases.filter { display.tools.contains($0) }, id: \.self) { tool in
+                    Button(tool.title) { appendAction(.display(tool)) }
+                        .accessibilityIdentifier("creationAddAction-\(tool.blockID.rawValue)")
+                }
+                if display.supportsClear {
                     Button("清屏") { appendAction(.clearDisplay) }
                         .accessibilityIdentifier("creationAddAction-clearDisplay")
                 }
@@ -128,6 +154,21 @@ struct CreationsView: View {
                 Text(stopDescription(reason)).font(.footnote).foregroundStyle(.secondary)
             }
             if hasCurrentRun, runner.startedExecutionCount > 0 {
+                if let display = device.capabilities.display, let definition = runner.definition {
+                    let confirmed = definition.actions.prefix(runner.lastCompletedActionCount)
+                    let visible = confirmed.suffix(from: confirmed.lastIndex {
+                        $0.blockID == .clearDisplay || $0.blockID == .displayText
+                    } ?? confirmed.startIndex)
+                    let shapes = visible.compactMap { step -> DisplayAction? in
+                        guard case .display(let drawing) = step.input, drawing.tool != .brightness else { return nil }
+                        return drawing
+                    }
+                    if !shapes.isEmpty {
+                        ConfirmedDrawing(display: display, shapes: shapes)
+                        Text("本轮已确认图形预览，不计背光和文字。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 LabeledContent("最近一轮已完成动作", value: "\(runner.lastCompletedActionCount) / \(runner.lastActionCount)")
             }
         } header: { Text("运行与结果") } footer: {
@@ -169,7 +210,7 @@ struct CreationsView: View {
                 .disabled(!running)
                 .accessibilityIdentifier("creationManualTrigger")
             }
-            metric("最近设备确认", value: hasCurrentRun ? runner.lastConfirmedText ?? "尚无设备确认" : "尚无设备确认",
+            metric("最近设备确认", value: hasCurrentRun ? runner.lastConfirmedDisplayAction ?? "尚无设备确认" : "尚无设备确认",
                    id: "creationLastConfirmation")
             if let error = editorError ?? (hasCurrentRun ? runner.lastError : nil) {
                 Text("失败：\(error)").foregroundStyle(.red).accessibilityIdentifier("creationError")
@@ -188,13 +229,6 @@ struct CreationsView: View {
                 .focused($focusedTextID, equals: nameFieldID)
                 .disabled(editingLocked)
                 .accessibilityIdentifier("creationName")
-            if device.capabilities.display != nil {
-                Menu("填入示例") {
-                    Button("Hello：触发后显示文字") { fillExample(counter: false) }
-                    Button("计数器：计数 +1，然后显示") { fillExample(counter: true) }
-                }
-                .disabled(editingLocked)
-            }
             Text("先选择触发事件，再添加动作和条件。保存后可在当前设备打开；运行仍需手动点击。")
                 .font(.footnote).foregroundStyle(.secondary)
             Text("每次触发按顺序执行 1…8 个积木。条件不满足时跳过本轮剩余动作。")
@@ -238,8 +272,7 @@ struct CreationsView: View {
                     Button("设备按键 \(name)") { trigger = .buttonPressed(name: name) }
                         .accessibilityIdentifier("creationTriggerOption-button-\(name)")
                 }
-                if let motion = device.capabilities.acceleration, motion.unit == "g",
-                   (motion.minimumHz...motion.maximumHz).contains(10) {
+                if supportsShake {
                     Button("摇晃设备") { trigger = .shake(threshold: 0.35) }
                         .accessibilityIdentifier("creationTriggerOption-shake")
                 }
@@ -261,6 +294,16 @@ struct CreationsView: View {
                 .font(.footnote).foregroundStyle(.secondary)
             }
         }
+    }
+
+    // SwiftUI may read a control while its row is being removed or moved.
+    // A stale control can read its snapshot but must never edit a replacement.
+    private func binding(for snapshot: CreationActionDraft) -> Binding<CreationActionDraft> {
+        Binding(get: { actions.first(where: { $0.id == snapshot.id }) ?? snapshot },
+                set: { updated in
+                    guard let index = actions.firstIndex(where: { $0.id == snapshot.id }) else { return }
+                    actions[index] = updated
+                })
     }
 
     private func actionSection(_ binding: Binding<CreationActionDraft>, index: Int) -> some View {
@@ -299,6 +342,13 @@ struct CreationsView: View {
                 if let display = device.capabilities.display {
                     Text("\(display.textEncoding == .ascii ? "ASCII" : "UTF-8") · 最多 \(display.maximumTextBytes) 字节；显示动作等待设备执行确认。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if case .display(let tool) = action.kind {
+                if let display = device.capabilities.display, display.tools.contains(tool) {
+                    drawingFields(tool, binding, display)
+                        .disabled(editingLocked)
+                } else {
+                    Text("当前目标不支持此动作").foregroundStyle(.orange)
                 }
             } else if action.kind == .incrementCounter {
                 Text("在手机端将当前作品计数增加 1，再继续下一个积木。")
@@ -343,6 +393,45 @@ struct CreationsView: View {
         }
     }
 
+    @ViewBuilder private func drawingFields(_ tool: DisplayTool, _ draft: Binding<CreationActionDraft>,
+                                            _ display: DisplayCapability) -> some View {
+        if tool == .brightness {
+            integerControl("亮度", draft.brightness, 0...255)
+            Text("设为 0 会熄灭背光。可再次运行亮度动作恢复。")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            let rect = tool == .rectangle
+            let value = draft.wrappedValue
+            Text("\(display.width) × \(display.height) 像素，左上角为 (0, 0)")
+                .font(.caption).foregroundStyle(.secondary)
+            integerControl("X", draft.x, 0...max(0, display.width - (rect ? value.width : 1)))
+            integerControl("Y", draft.y, 0...max(0, display.height - (rect ? value.height : 1)))
+            if tool == .line {
+                integerControl("终点 X", draft.x2, 0...(display.width - 1))
+                integerControl("终点 Y", draft.y2, 0...(display.height - 1))
+            } else if rect {
+                integerControl("宽", draft.width, 1...max(1, display.width - value.x))
+                integerControl("高", draft.height, 1...max(1, display.height - value.y))
+                Toggle("填充矩形", isOn: draft.filled)
+            }
+            Picker("颜色", selection: draft.color) {
+                ForEach(allowedColors, id: \.self) { color in Text(color.title).tag(color) }
+            }
+        }
+    }
+
+    private func integerControl(_ title: String, _ value: Binding<Int>, _ bounds: ClosedRange<Int>) -> some View {
+        VStack(spacing: 4) {
+            Stepper("\(title)  \(value.wrappedValue)", value: value, in: bounds)
+                .monospacedDigit()
+            if bounds.lowerBound < bounds.upperBound {
+                Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                       in: Double(bounds.lowerBound)...Double(bounds.upperBound), step: 1)
+                    .accessibilityLabel(title)
+            }
+        }
+    }
+
     private func metric(_ title: String, value: String, id: String) -> some View {
         LabeledContent(title, value: value)
             .accessibilityElement(children: .ignore)
@@ -381,7 +470,12 @@ struct CreationsView: View {
             guard !Task.isCancelled, startToken == token, draftID == definition.id,
                   model.selectedDeviceID == targetID, model.selectionRevision == revision,
                   model.isForeground, device.generation == generation else { return }
-            do { try await runner.start(definition) }
+            do {
+                try await runner.start(definition)
+                if definition.actions.contains(where: { if case .display = $0.input { return true }; return false }) {
+                    scrollTo("execution")
+                }
+            }
             catch {
                 guard !Task.isCancelled, startToken == token,
                       model.selectedDeviceID == targetID, model.selectionRevision == revision,
@@ -428,6 +522,39 @@ struct CreationsView: View {
     private func scrollTo(_ target: String) {
         scrollTarget = target
         scrollRevision = UUID()
+    }
+
+    private func fillShake() {
+        newDraft()
+        name = "摇晃计数"
+        trigger = .shake(threshold: 0.35)
+        let steps: [CreationAction] = [
+            .init(blockID: .incrementCounter),
+            .init(blockID: .wait, input: .wait(seconds: 0.5)),
+            .init(blockID: .counterAtLeast, input: .minimumCounter(2)),
+            .init(blockID: .displayText, input: .text(.number(prefix: ""), color: defaultColor))
+        ]
+        actions = steps.map(CreationActionDraft.init)
+        scrollTo("draft")
+    }
+
+    private func fillRobot(_ display: DisplayCapability) {
+        newDraft()
+        name = "像素机器人"
+        let x = display.width / 2, y = display.height / 2
+        let drawings: [DisplayAction] = [
+            .brightness(100),
+            .rectangle(x: x - 56, y: y - 30, width: 112, height: 68, color: .blue, filled: true),
+            .rectangle(x: x - 34, y: y - 15, width: 14, height: 14, color: .yellow, filled: true),
+            .rectangle(x: x + 20, y: y - 15, width: 14, height: 14, color: .yellow, filled: true),
+            .line(x: x - 18, y: y + 19, x2: x + 18, y2: y + 19, color: .white),
+            .line(x: x, y: y - 38, x2: x, y2: y - 31, color: .white),
+            .pixel(x: x, y: y - 39, color: .red)
+        ]
+        actions = [CreationActionDraft(kind: .clearDisplay)] + drawings.map {
+            CreationActionDraft(CreationAction(blockID: $0.tool.blockID, input: .display($0)))
+        }
+        scrollTo("draft")
     }
 
     private func fillExample(counter: Bool) {
@@ -500,10 +627,12 @@ struct CreationsView: View {
 }
 
 private struct CreationActionDraft: Identifiable {
-    enum Kind {
+    enum Kind: Equatable {
+        case display(DisplayTool)
         case displayText, incrementCounter, clearDisplay, wait, counterAtLeast
         var title: String {
             switch self {
+            case .display(let tool): return tool.title
             case .displayText: return "显示文字"
             case .incrementCounter: return "手机计数 +1"
             case .clearDisplay: return "清屏"
@@ -518,6 +647,10 @@ private struct CreationActionDraft: Identifiable {
     var source: Source = .literal
     var text = ""
     var color: DisplayColor = .white
+    var x = 20, y = 20, x2 = 100, y2 = 70
+    var width = 64, height = 40
+    var filled = true
+    var brightness = 100
     var waitSeconds = 0.5
     var minimumCounter = 1
 
@@ -535,6 +668,18 @@ private struct CreationActionDraft: Identifiable {
         default: kind = .displayText
         }
         switch action.input {
+        case .display(let drawing):
+            kind = .display(drawing.tool)
+            switch drawing {
+            case .brightness(let value): brightness = value
+            case .pixel(let x, let y, let color):
+                self.x = x; self.y = y; self.color = color
+            case .line(let x, let y, let x2, let y2, let color):
+                self.x = x; self.y = y; self.x2 = x2; self.y2 = y2; self.color = color
+            case .rectangle(let x, let y, let width, let height, let color, let filled):
+                self.x = x; self.y = y; self.width = width; self.height = height
+                self.color = color; self.filled = filled
+            }
         case .text(let binding, let color):
             self.color = color
             switch binding {
@@ -549,6 +694,16 @@ private struct CreationActionDraft: Identifiable {
 
     var definition: CreationAction {
         switch kind {
+        case .display(let tool):
+            let drawing: DisplayAction
+            switch tool {
+            case .brightness: drawing = .brightness(brightness)
+            case .pixel: drawing = .pixel(x: x, y: y, color: color)
+            case .line: drawing = .line(x: x, y: y, x2: x2, y2: y2, color: color)
+            case .rectangle:
+                drawing = .rectangle(x: x, y: y, width: width, height: height, color: color, filled: filled)
+            }
+            return CreationAction(blockID: tool.blockID, input: .display(drawing))
         case .incrementCounter: return CreationAction(blockID: .incrementCounter)
         case .clearDisplay: return CreationAction(blockID: .clearDisplay)
         case .wait: return CreationAction(blockID: .wait, input: .wait(seconds: waitSeconds))
@@ -556,6 +711,55 @@ private struct CreationActionDraft: Identifiable {
         case .displayText:
             return CreationAction(blockID: .displayText,
                                   input: .text(source == .literal ? .literal(text) : .number(prefix: ""), color: color))
+        }
+    }
+}
+
+private struct ConfirmedDrawing: View {
+    let display: DisplayCapability
+    let shapes: [DisplayAction]
+
+    var body: some View {
+        Canvas { context, size in
+            context.scaleBy(x: size.width / CGFloat(display.width), y: size.height / CGFloat(display.height))
+            for shape in shapes {
+                switch shape {
+                case .pixel(let x, let y, let color):
+                    context.fill(Path(CGRect(x: x, y: y, width: 1, height: 1)), with: .color(color.preview))
+                case .line(let x, let y, let x2, let y2, let color):
+                    var path = Path()
+                    path.move(to: CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5))
+                    path.addLine(to: CGPoint(x: CGFloat(x2) + 0.5, y: CGFloat(y2) + 0.5))
+                    context.stroke(path, with: .color(color.preview), style: StrokeStyle(lineWidth: 1, lineCap: .square))
+                case .rectangle(let x, let y, let width, let height, let color, let filled):
+                    let box = CGRect(x: x, y: y, width: width, height: height)
+                    if filled || width == 1 || height == 1 {
+                        context.fill(Path(box), with: .color(color.preview))
+                    } else {
+                        context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(color.preview), lineWidth: 1)
+                    }
+                case .brightness: break
+                }
+            }
+        }
+        .aspectRatio(CGFloat(display.width) / CGFloat(display.height), contentMode: .fit)
+        .background(.black)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("本轮已确认图形")
+        .accessibilityValue("\(shapes.count)")
+        .accessibilityIdentifier("confirmedDrawing")
+    }
+}
+
+private extension DisplayColor {
+    var preview: Color {
+        switch self {
+        case .black: return .black
+        case .white: return .white
+        case .red: return .red
+        case .green: return .green
+        case .blue: return Color(red: 0, green: 0, blue: 1)
+        case .yellow: return .yellow
         }
     }
 }
