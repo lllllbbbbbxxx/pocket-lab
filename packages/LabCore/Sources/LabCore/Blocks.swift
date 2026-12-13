@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 public enum BlockID: String, CaseIterable, Hashable, Codable, Sendable {
+    case stopwatch, elapsedTime
     case drawPixel, drawLine, drawRectangle, setBrightness
     case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter, wait, counterAtLeast
 }
@@ -27,15 +28,26 @@ public struct BlockDefinition: Identifiable, Sendable {
     public let resultDescription: String
     public let errorDescriptions: [String]
 }
-public enum BlockInput: Sendable { case none, display(DisplayAction), displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
-public enum BlockOutput: Equatable, Sendable { case completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
+public enum StopwatchOperation: String, CaseIterable, Codable, Sendable { case start, pause, reset, toggle }
+public enum BlockInput: Sendable { case none, stopwatch(StopwatchOperation), display(DisplayAction), displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
+public enum BlockOutput: Equatable, Sendable { case elapsedTime(TimeInterval), completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
 public struct BlockResult: Sendable {
     public let blockID: BlockID
     public let targetID: UUID
     public let output: BlockOutput
 }
 public enum BlockCatalog {
+    public static let localData: [BlockDefinition] = [
+        BlockDefinition(id: .elapsedTime, name: "秒表时间", description: "读取本次作品秒表的累计秒数。", category: "手机数据", kind: .data,
+            input: [], output: [BlockField(name: "seconds", type: "Double", description: "秒表读数（秒）", required: true)],
+            requiredCapabilities: [], executionLocations: [.app], constraints: ["仅读取当前作品，未开始时为零"],
+            resultDescription: "返回已计时的秒数", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "操作已取消"])
+    ]
     public static let localActions: [BlockDefinition] = [
+        BlockDefinition(id: .stopwatch, name: "秒表", description: "开始或继续、暂停、重置或切换计时。", category: "手机控制", kind: .action,
+            input: [BlockField(name: "operation", type: "StopwatchOperation", description: "秒表操作", required: true)],
+            output: [], requiredCapabilities: [], executionLocations: [.app], constraints: ["作品停止时暂停，切换时从零开始新一轮"],
+            resultDescription: "更新本次作品的秒表", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "操作已取消"]),
         BlockDefinition(id: .incrementCounter, name: "计数加一", description: "将本次作品的手机计数值加一。", category: "手机计算", kind: .action,
             input: [], output: [BlockField(name: "counter", type: "Int", description: "增加后的本次作品计数", required: true)],
             requiredCapabilities: [], executionLocations: [.app], constraints: ["必须提供本次作品上下文；整数不能溢出"],
@@ -98,6 +110,13 @@ public enum BlockCatalog {
     public func execute(_ blockID: BlockID, targetID: UUID, input: BlockInput = .none,
                         context: CreationContext? = nil) async throws -> BlockResult {
         try validate(blockID, targetID: targetID, input: input, context: context)
+        if blockID == .stopwatch, let context, case .stopwatch(let operation) = input {
+            context.controlStopwatch(operation)
+            return BlockResult(blockID: blockID, targetID: targetID, output: .completed)
+        }
+        if blockID == .elapsedTime, let context {
+            return BlockResult(blockID: blockID, targetID: targetID, output: .elapsedTime(context.elapsedTime))
+        }
         if blockID == .incrementCounter, let context {
             return BlockResult(blockID: blockID, targetID: targetID, output: .counter(try context.increment()))
         }
@@ -121,6 +140,13 @@ public enum BlockCatalog {
     func validate(_ blockID: BlockID, targetID: UUID, input: BlockInput, context: CreationContext?) throws {
         try CapabilityValidation.checkCancellation()
         let adapter = try registry.adapter(for: targetID)
+        if blockID == .stopwatch || blockID == .elapsedTime {
+            guard context != nil else { throw DeviceArchitectureError.invalidParameter("秒表需要作品上下文") }
+            switch (blockID, input) {
+            case (.stopwatch, .stopwatch), (.elapsedTime, .none): return
+            default: throw DeviceArchitectureError.invalidParameter("秒表输入不匹配")
+            }
+        }
         if blockID == .incrementCounter {
             guard case .none = input, context != nil else { throw DeviceArchitectureError.invalidParameter("计数动作需要上下文且无输入参数") }
             return

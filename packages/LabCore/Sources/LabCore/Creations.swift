@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 public enum CreationWhen: Equatable, Codable, Sendable { case buttonPressed(name: String), manual, shake(threshold: Double) }
-public enum TextBinding: Equatable, Codable, Sendable { case literal(String), number(prefix: String) }
-public enum CreationActionInput: Codable, Sendable { case none, display(DisplayAction), text(TextBinding, color: DisplayColor), wait(seconds: Double), minimumCounter(Int) }
+public enum TextBinding: Equatable, Codable, Sendable { case literal(String), number(prefix: String), elapsedTime }
+public enum CreationActionInput: Codable, Sendable { case none, stopwatch(StopwatchOperation), display(DisplayAction), text(TextBinding, color: DisplayColor), wait(seconds: Double), minimumCounter(Int) }
 public struct CreationAction: Codable, Sendable {
     public let blockID: BlockID
     public let input: CreationActionInput
@@ -14,12 +14,21 @@ public struct CreationDefinition: Identifiable, Sendable {
     public let name: String
     public let targetID: UUID
     public let when: CreationWhen
+    public static let defaultShakeCooldown: TimeInterval = 0.6
+    public let shakeCooldown: TimeInterval
     public let actions: [CreationAction]
-    public init(id: String, name: String, targetID: UUID, when: CreationWhen, actions: [CreationAction]) {
+    public init(id: String, name: String, targetID: UUID, when: CreationWhen, actions: [CreationAction],
+                shakeCooldown: TimeInterval = Self.defaultShakeCooldown) {
+        self.shakeCooldown = shakeCooldown
         self.id = id; self.name = name; self.targetID = targetID; self.when = when; self.actions = actions
     }
 }
 public enum CreationTemplates {
+    public static func shakeStopwatch(targetID: UUID, color: DisplayColor = .white) -> CreationDefinition {
+        CreationDefinition(id: "shake-stopwatch", name: "摇晃计时", targetID: targetID, when: .shake(threshold: 0.35),
+            actions: [.init(blockID: .stopwatch, input: .stopwatch(.toggle)),
+                      .init(blockID: .displayText, input: .text(.elapsedTime, color: color))])
+    }
     public static func hello(targetID: UUID, when: CreationWhen = .buttonPressed(name: "A"),
                              color: DisplayColor = .white) -> CreationDefinition {
         CreationDefinition(id: "hello", name: "Hello", targetID: targetID, when: when,
@@ -35,7 +44,46 @@ public enum CreationTemplates {
 
 @Observable @MainActor public final class CreationContext {
     public private(set) var counter: Int
-    public init(counter: Int = 0) { self.counter = counter }
+    private let now: () -> TimeInterval
+    private var accumulated: TimeInterval = 0
+    private var startedAt: TimeInterval?
+    // For a leading stopwatch step, exclude time spent waiting for a previous display acknowledgment.
+    @ObservationIgnored fileprivate var triggerTime: TimeInterval?
+    public var isTiming: Bool { startedAt != nil }
+    public var elapsedTime: TimeInterval { elapsed(at: now()) }
+    public var stopwatchText: String { String(format: "%.2fs", elapsedTime) }
+
+    public init(counter: Int = 0, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.counter = counter
+        self.now = now
+    }
+
+    private func elapsed(at instant: TimeInterval) -> TimeInterval {
+        accumulated + (startedAt.map { max(0, instant - $0) } ?? 0)
+    }
+
+    func controlStopwatch(_ operation: StopwatchOperation) {
+        let instant = triggerTime ?? now()
+        switch operation {
+        case .start:
+            if !isTiming { startedAt = instant }
+        case .pause:
+            accumulated = elapsed(at: instant)
+            startedAt = nil
+        case .reset:
+            accumulated = 0
+            startedAt = nil
+        case .toggle:
+            if isTiming {
+                accumulated = elapsed(at: instant)
+                startedAt = nil
+            } else {
+                accumulated = 0
+                startedAt = instant
+            }
+        }
+    }
+
     // Only the local BlockExecutor action mutates context. A creation merely binds
     // the result into a later action, so templates need no special execution code.
     func increment() throws -> Int {
@@ -64,9 +112,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
     }
 }
 
-/// One foreground creation, one target and one connection generation. The FIFO
-/// carries identical trigger signals, so a bounded count is sufficient: actions
-/// never access a second device or an event-dependent hidden context.
+/// One foreground creation, one target, one connection generation and a bounded FIFO of trigger times.
 @Observable @MainActor public final class CreationRunner {
     public static let maximumPendingTriggers = 8
     public private(set) var state: CreationState = .idle
@@ -87,8 +133,12 @@ public enum CreationError: Error, Equatable, LocalizedError {
     public private(set) var isExecuting = false
     public private(set) var ownsMotionStream = false
     public private(set) var motionStartPending = false
-    public var pendingTriggerCount: Int { queuedTriggers + (isExecuting ? 1 : 0) }
-    private var queuedTriggers = 0
+    public var pendingTriggerCount: Int { queuedTriggers.count + (isExecuting ? 1 : 0) }
+    private var queuedTriggers: [TimeInterval] = []
+    @ObservationIgnored private let now: () -> TimeInterval
+    @ObservationIgnored private var lastShake: TimeInterval?
+    @ObservationIgnored private var liveColor: DisplayColor?
+    @ObservationIgnored private var refreshTimer: Task<Void, Never>?
     @ObservationIgnored private let registry: DeviceRegistry
     @ObservationIgnored private let executor: BlockExecutor
     @ObservationIgnored private var foreground = true
@@ -102,7 +152,9 @@ public enum CreationError: Error, Equatable, LocalizedError {
     @ObservationIgnored private var shakeArmed = true
     @ObservationIgnored private var motionStop: Task<Void, Never>?
 
-    public init(registry: DeviceRegistry, executor: BlockExecutor? = nil) {
+    public init(registry: DeviceRegistry, executor: BlockExecutor? = nil,
+                now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.now = now
         self.registry = registry; self.executor = executor ?? BlockExecutor(registry: registry)
     }
 
@@ -154,14 +206,14 @@ public enum CreationError: Error, Equatable, LocalizedError {
             throw error
         }
         definition = candidate; runID = token; boundGeneration = initialGeneration
-        context = CreationContext(); startedExecutionCount = 0; completedExecutionCount = 0
+        context = CreationContext(now: now); startedExecutionCount = 0; completedExecutionCount = 0
         skippedExecutionCount = 0
         lastCompletedActionCount = 0; lastActionCount = candidate.actions.count
         lastConfirmedDisplayAction = nil
         lastConfirmedText = nil; lastError = nil; failureReason = nil; stopReason = nil
-        queuedTriggers = 0; isExecuting = false
+        queuedTriggers.removeAll(); isExecuting = false
         buttonHighWater = nil
-        motionHighWater = nil; shakeArmed = true
+        motionHighWater = nil; shakeArmed = true; lastShake = nil
         // Establish a sequence baseline without replaying existing UI history.
         for event in adapter.events where event.source.deviceID == candidate.targetID && event.source.generation == initialGeneration {
             if case .buttonPressed(let button) = event.event { _ = advanceSequence(button.sequence) }
@@ -198,6 +250,9 @@ public enum CreationError: Error, Equatable, LocalizedError {
             guard buttons.names.contains(name) else { throw CreationError.unsupportedTrigger(name) }
         }
         if case .shake(let threshold) = candidate.when {
+            guard (0...2).contains(candidate.shakeCooldown) else {
+                throw CreationError.invalidDefinition("摇晃防抖间隔需为 0…2 秒")
+            }
             guard threshold.isFinite, (0.2...2).contains(threshold) else {
                 throw CreationError.invalidDefinition("摇晃阈值需为0.2…2g")
             }
@@ -226,6 +281,8 @@ public enum CreationError: Error, Equatable, LocalizedError {
         switch input {
         case .display(let action): return .display(action)
         case .none: return .none
+        case .stopwatch(let operation): return .stopwatch(operation)
+        case .text(.elapsedTime, let color): return .displayText(text: context.stopwatchText, color: color)
         case .text(.literal(let text), let color): return .displayText(text: text, color: color)
         case .text(.number(let prefix), let color): return .displayText(text: prefix + String(context.counter), color: color)
         case .wait(let seconds): return .wait(seconds: seconds)
@@ -252,7 +309,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
                 if deviation < threshold * 0.5 { shakeArmed = true }
                 else if shakeArmed && deviation >= threshold {
                     shakeArmed = false
-                    do { try enqueue() } catch { /* overflow is already visible */ }
+                    let instant = now()
+                    if let lastShake, instant - lastShake < definition.shakeCooldown { return }
+                    lastShake = instant
+                    do { try enqueue(at: instant) } catch { /* overflow is already visible */ }
                 }
             default: return
             }
@@ -277,23 +337,65 @@ public enum CreationError: Error, Equatable, LocalizedError {
               let adapter = try? registry.adapter(for: definition.targetID) else { return false }
         return adapter.state == .ready && adapter.generation == generation
     }
-    private func enqueue() throws {
+    private func enqueue(at instant: TimeInterval? = nil) throws {
         guard pendingTriggerCount < Self.maximumPendingTriggers else {
             fail(CreationError.queueOverflow, reason: .queueOverflow)
             throw CreationError.queueOverflow
         }
-        queuedTriggers += 1
+        queuedTriggers.append(instant ?? now())
+        refreshTimer?.cancel()
+        startWorker()
+    }
+
+    // Refresh ticks never become user triggers. Use the same worker for all
+    // display writes, and schedule the next tick only after confirmation.
+    private func scheduleRefresh(run: UUID) {
+        guard state == .running, runID == run, context.isTiming, liveColor != nil,
+              let definition, let display = try? registry.adapter(for: definition.targetID).capabilities.display,
+              display.refreshMode == .immediate else { return }
+        let delay = max(0.2, display.minimumRefreshInterval)
+        refreshTimer = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled, self.runID == run, self.state == .running else { return }
+            self.startWorker(refresh: true)
+        }
+    }
+
+    private func startWorker(refresh: Bool = false) {
         guard worker == nil, let run = runID else { return }
         let id = UUID(); workerID = id
-        worker = Task { @MainActor [weak self] in await self?.drain(run: run, workerID: id) }
+        worker = Task { @MainActor [weak self] in await self?.drain(run: run, workerID: id, refresh: refresh) }
     }
-    private func drain(run: UUID, workerID id: UUID) async {
+    private func drain(run: UUID, workerID id: UUID, refresh: Bool) async {
         defer {
-            if workerID == id { worker = nil; workerID = nil; isExecuting = false }
+            if workerID == id {
+                worker = nil; workerID = nil; isExecuting = false
+                scheduleRefresh(run: run)
+            }
         }
-        while state == .running, runID == run, queuedTriggers > 0, let definition {
+        if refresh, queuedTriggers.isEmpty, let color = liveColor, let definition {
+            do {
+                try verifyRun(run)
+                let text = context.stopwatchText
+                if lastConfirmedText != text {
+                    _ = try await executor.execute(.displayText, targetID: definition.targetID,
+                                                   input: .displayText(text: text, color: color))
+                    try verifyRun(run)
+                    lastConfirmedText = text
+                    lastConfirmedDisplayAction = text
+                }
+            } catch {
+                if state == .running, runID == run {
+                    if bindingIsCurrent() { fail(error, reason: .actionFailed) }
+                    else { stop(reason: .connectionChanged) }
+                }
+                return
+            }
+        }
+        while state == .running, runID == run, !queuedTriggers.isEmpty, let definition {
             guard bindingIsCurrent() else { stop(reason: .connectionChanged); return }
-            queuedTriggers -= 1; isExecuting = true
+            let triggerTime = queuedTriggers.removeFirst()
+            isExecuting = true
             startedExecutionCount += 1; lastCompletedActionCount = 0; lastActionCount = definition.actions.count
             let runContext = context
             var skippedThisRound = false
@@ -301,6 +403,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
                 for action in definition.actions {
                     try verifyRun(run)
                     let input = resolved(action.input, context: runContext)
+                    if lastCompletedActionCount == 0, action.blockID == .stopwatch {
+                        runContext.triggerTime = triggerTime
+                    }
+                    defer { runContext.triggerTime = nil }
                     let result = try await executor.execute(action.blockID, targetID: definition.targetID, input: input, context: runContext)
                     try verifyRun(run)
                     lastCompletedActionCount += 1
@@ -308,6 +414,13 @@ public enum CreationError: Error, Equatable, LocalizedError {
                         skippedExecutionCount += 1
                         skippedThisRound = true
                         break
+                    }
+                    switch action.input {
+                    case .text(.elapsedTime, let color): liveColor = color
+                    case .text: liveColor = nil
+                    case .display(let drawing) where drawing.tool != .brightness: liveColor = nil
+                    case .none where action.blockID == .clearDisplay: liveColor = nil
+                    default: break
                     }
                     switch input {
                     case .displayText(let text, _):
@@ -338,6 +451,11 @@ public enum CreationError: Error, Equatable, LocalizedError {
         if Task.isCancelled { throw CreationError.cancelled }
     }
     private func stopWork() {
+        refreshTimer?.cancel()
+        refreshTimer = nil
+        liveColor = nil
+        context.triggerTime = nil
+        context.controlStopwatch(.pause)
         if ownsMotionStream, let definition, let generation = boundGeneration,
            let adapter = try? registry.adapter(for: definition.targetID), adapter.state == .ready,
            adapter.generation == generation, adapter.motion?.isStreaming == true {
@@ -348,7 +466,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
         }
         ownsMotionStream = false
         if let subscription { subscription.adapter.unsubscribeUpdates(subscription.token) }
-        subscription = nil; queuedTriggers = 0; isExecuting = false
+        subscription = nil; queuedTriggers.removeAll(); isExecuting = false
         worker?.cancel()
     }
     private func fail(_ error: Error, reason: CreationFailureReason) {

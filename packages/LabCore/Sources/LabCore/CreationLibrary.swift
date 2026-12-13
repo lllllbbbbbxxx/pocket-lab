@@ -7,15 +7,17 @@ public struct SavedCreation: Codable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let when: CreationWhen
+    public let shakeCooldown: TimeInterval? // Older works predate the cooldown setting.
     public let actions: [CreationAction]
 
     public init(_ definition: CreationDefinition) {
         id = definition.id; name = definition.name
+        shakeCooldown = definition.shakeCooldown
         when = definition.when; actions = definition.actions
     }
 
     public func definition(targetID: UUID) -> CreationDefinition {
-        CreationDefinition(id: id, name: name, targetID: targetID, when: when, actions: actions)
+        CreationDefinition(id: id, name: name, targetID: targetID, when: when, actions: actions, shakeCooldown: shakeCooldown ?? CreationDefinition.defaultShakeCooldown)
     }
 }
 
