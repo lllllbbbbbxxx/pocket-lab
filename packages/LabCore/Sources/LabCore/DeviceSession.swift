@@ -160,7 +160,7 @@ import Observation
             guard let self else { return }
             do {
                 let frame = try FrameCodec.encode(pending.message)
-                self.log("TX", id: pending.message.id, type: "request", message: "\(pending.message.command ?? "") \(String(decoding: frame.dropFirst(2), as: UTF8.self))")
+                self.log("TX", id: pending.message.id, type: "request", message: "\(pending.message.command ?? "") \(String(decoding: frame.dropFirst(2), as: UTF8.self))", summary: pending.message.command)
                 try await self.transport.send(frame, generation: expectedGeneration)
                 guard self.generation == expectedGeneration, self.active === pending else { return }
                 pending.sendFinished = true
@@ -284,7 +284,20 @@ import Observation
     private func handle(_ message: WireMessage) throws {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let encoded = try encoder.encode(message)
-        log("RX", id: message.id, type: message.type, message: String(decoding: encoded, as: UTF8.self))
+        let summary: String?
+        if message.type == "response" {
+            let command = active?.message.id == message.id ? active?.message.command : nil
+            let status = message.ok == true ? "收到成功响应" : (message.error?.message ?? "收到响应")
+            summary = [command, status].compactMap { $0 }.joined(separator: " · ")
+        } else {
+            switch message.event {
+            case "imu.sample": summary = "加速度采样 #\(message.seq.map(String.init) ?? "—")"
+            case "button.pressed": summary = "按键 \(message.payload["button"]?.string ?? "—")"
+            default: summary = message.event
+            }
+        }
+        log("RX", id: message.id, type: message.type, message: String(decoding: encoded, as: UTF8.self),
+            summary: summary, isFailure: message.ok == false)
         if message.type == "response" {
             guard let active, active.message.id == message.id, active.response == nil else {
                 log("IGNORED", id: message.id, type: "response", message: "重复、未知或过期响应")
@@ -351,10 +364,20 @@ import Observation
     }
     private func transition(_ next: ConnectionState) {
         state = next
-        log("STATE", type: "connection", message: next.label)
+        switch next {
+        case .reconnecting:
+            let summary = lastError.map { next.label + " · " + $0 }
+            log("STATE", type: "connection", message: next.label, summary: summary, isFailure: true)
+        case .failed:
+            log("STATE", type: "connection", message: next.label, isFailure: true)
+        default:
+            log("STATE", type: "connection", message: next.label)
+        }
     }
-    private func log(_ direction: String, id: String? = nil, type: String, message: String) {
-        logs.append(LogEntry(id: UUID(), timestamp: Date(), direction: direction, messageID: id, type: type, message: message))
+    private func log(_ direction: String, id: String? = nil, type: String, message: String,
+                     summary: String? = nil, isFailure: Bool = false) {
+        logs.append(LogEntry(id: UUID(), timestamp: Date(), direction: direction, messageID: id, type: type,
+                             message: message, summary: summary, isFailure: isFailure))
         if logs.count > 300 { logs.removeFirst(logs.count - 300) }
     }
 }

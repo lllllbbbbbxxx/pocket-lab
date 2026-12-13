@@ -59,6 +59,21 @@ public struct LogEntry: Identifiable, Sendable {
     public let messageID: String?
     public let type: String
     public let message: String
+    public let summary: String
+    public let isFailure: Bool
+
+    init(id: UUID, timestamp: Date, direction: String, messageID: String?, type: String, message: String,
+         summary: String? = nil, isFailure: Bool = false) {
+        self.id = id
+        self.timestamp = timestamp
+        self.direction = direction
+        self.messageID = messageID
+        self.type = type
+        self.message = message
+        self.summary = summary ?? message
+        self.isFailure = isFailure || direction == "ERROR"
+    }
+
     public var line: String { "\(timestamp.ISO8601Format()) [\(direction)] \(messageID ?? "-") \(type) \(message)" }
 }
 public struct IMUSample: Identifiable, Sendable {
