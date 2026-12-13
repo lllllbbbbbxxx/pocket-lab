@@ -2,7 +2,7 @@
 
 当前交付的工程最低支持 iOS 17，使用 SwiftUI、Swift Charts、Core Bluetooth，不需要第三方 App SDK。模拟器能验证界面和模拟协议，但不能验证 iPhone 到 StickS3 的真实 BLE 链路。
 
-V0.2 作品预览使用相同 bundle ID 更新本机 App，当前版本为 0.2.0 / build 3（新增图标，功能轮验证见build2记录）；请使用 `feat/v0.2-when-do` 分支。它复用原 StickS3 固件，无需烧录。安装后连接到“已就绪”，按 [作品指南](creations-v02.md) 选择触发、添加动作、运行；本次真实 BLE 验收状态见 [验证记录](evidence/v0.2-validation.md)。
+当前 V0.3 开发版为 0.3.0 / build 4，使用 `feat/v0.3-composable-creations` 分支，并复用原 StickS3 固件。安装后参照 [V0.3 作品指南](creations-v03.md) 和 [V0.3 验证记录](evidence/v0.3-validation.md)。V0.2 已完成的真机验证见 [历史记录](evidence/v0.2-validation.md)。
 
 ## 先用模拟器运行
 
@@ -45,7 +45,7 @@ V0.2 作品预览使用相同 bundle ID 更新本机 App，当前版本为 0.2.0
 
 ## 后续无线安装
 
-初次通过 USB 与 Mac 配对后，Xcode 可在设备与 Mac 位于可互通网络、设备被 Xcode 发现时无线安装后续开发版。公共 Wi-Fi 可能隔离客户端；此时 `devicectl` 显示 `unavailable`，需要换到可互通的网络或临时接回数据线。当前 V0.3 0.3.0/build4 已完成本机签名构建，但已配对 iPhone 目前显示 `unavailable`，尚未安装新版。
+初次通过 USB 与 Mac 配对后，Xcode 可在设备与 Mac 位于可互通网络、设备被 Xcode 发现时无线安装后续开发版。公共 Wi-Fi 可能隔离客户端；此时 `devicectl` 显示 `unavailable`，需要换到可互通的网络或临时接回数据线。2026-12-13，已配对 iPhone 在 Wi-Fi 下显示 `available (paired)`，V0.3 0.3.0/build4 已无线安装，且从手机读回了版本号；作品与 StickS3 的 V0.3 真机验收仍待执行。
 
 若以后需要手机自行下载更新，需配置 TestFlight 或符合 Apple 签名与设备注册要求的分发方式；本机 Personal Team 的开发版不能简单通过 AirDrop 发送一个 IPA 来升级。参考 [Apple 设备无线配对说明](https://developer.apple.com/documentation/xcode/pairing-your-devices-with-your-mac) 与 [TestFlight 概览](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/)。
 
