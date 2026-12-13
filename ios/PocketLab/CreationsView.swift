@@ -8,6 +8,7 @@ struct CreationsView: View {
     @State private var draftID = UUID().uuidString
     @State private var name = "我的作品"
     @State private var nameFieldID = UUID()
+    @State private var shakeCooldown = CreationDefinition.defaultShakeCooldown
     @State private var trigger: CreationWhen = .manual
     @State private var actions: [CreationActionDraft] = []
     @State private var expandedID: UUID?
@@ -100,6 +101,15 @@ struct CreationsView: View {
                             .accessibilityIdentifier("creationRobot")
                     }
                     if supportsShake {
+                        Button("摇晃计时") {
+                            let example = CreationTemplates.shakeStopwatch(targetID: device.descriptor.id, color: defaultColor)
+                            newDraft()
+                            name = example.name
+                            trigger = example.when
+                            shakeCooldown = example.shakeCooldown
+                            actions = example.actions.map(CreationActionDraft.init)
+                        }
+                        .accessibilityIdentifier("creationShakeStopwatch")
                         Button("摇晃计数") { fillShake() }
                     }
                     Button("Hello：触发后显示文字") { fillExample(counter: false) }
@@ -148,6 +158,8 @@ struct CreationsView: View {
             Section("手机") {
                 Button("手机计数 +1") { appendAction(.incrementCounter) }
                     .accessibilityIdentifier("creationAddAction-incrementCounter")
+                Button("秒表") { appendAction(.stopwatch) }
+                    .accessibilityIdentifier("creationAddAction-stopwatch")
                 Button("等待") { appendAction(.wait) }
                     .accessibilityIdentifier("creationAddAction-wait")
                 Button("计数至少") { appendAction(.counterAtLeast) }
@@ -160,8 +172,35 @@ struct CreationsView: View {
         .accessibilityIdentifier("creationAddAction")
     }
 
+    private var usesStopwatch: Bool {
+        actions.contains { $0.kind == .stopwatch || ($0.kind == .displayText && $0.source == .elapsedTime) }
+    }
+
+    private var stopwatchReadout: some View {
+        let context = runner.context
+        let status = context.isTiming ? "计时中" : (context.elapsedTime > 0 ? "已暂停" : "待开始")
+        return HStack {
+            Label(status, systemImage: context.isTiming ? "stopwatch.fill" : "stopwatch")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(context.isTiming ? Color.green : Color.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("秒表状态")
+                .accessibilityValue(status)
+                .accessibilityIdentifier("stopwatchState")
+            Spacer()
+            TimelineView(.periodic(from: .now, by: context.isTiming ? 0.1 : 3600)) { _ in
+                Text(context.stopwatchText)
+                    .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityLabel("手机秒表")
+                    .accessibilityValue(context.stopwatchText)
+            }
+        }
+    }
+
     private var executionSection: some View {
         Section {
+            if usesStopwatch { stopwatchReadout }
             HStack(spacing: 8) {
                 compactMetric("执行", value: "\(runner.startedExecutionCount)", id: "creationStartedCount")
                 compactMetric("完成", value: "\(runner.completedExecutionCount)", id: "creationCompletedCount")
@@ -240,6 +279,14 @@ struct CreationsView: View {
                     .disabled(device.state != .ready || actions.isEmpty)
                     .accessibilityIdentifier("creationRun")
                 }
+            }
+            if running, case .shake = trigger, device.descriptor.isMock,
+               let simulate = model.simulatedShakes[device.descriptor.id] {
+                Button(action: simulate) {
+                    Label("模拟摇晃", systemImage: "waveform").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("simulateShake")
             }
             if running && trigger == .manual {
                 Button {
@@ -340,7 +387,14 @@ struct CreationsView: View {
                 }
                 .disabled(editingLocked)
                 .accessibilityIdentifier("creationShakeThreshold")
-                Text("运行时自动采集加速度；晃动达到阈值触发，回落后才会再次触发。")
+                Stepper(value: $shakeCooldown, in: 0...2, step: 0.1) {
+                    Text("防抖间隔 \(shakeCooldown.formatted(.number.precision(.fractionLength(1)))) 秒")
+                }
+                .disabled(editingLocked)
+                .accessibilityIdentifier("creationShakeCooldown")
+                Text(actions.first?.kind == .stopwatch && actions.first?.operation == .toggle
+                     ? "晃一下开始，再晃一下定格，第三次从零开始。两次之间请放稳，间隔内的晃动会忽略。"
+                     : "达到阈值时触发。放稳并等防抖间隔结束后，才能再次触发。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -393,10 +447,12 @@ struct CreationsView: View {
             Menu {
                 Button("固定文字") { binding.wrappedValue.source = .literal }
                     .accessibilityIdentifier("creationTextSourceOption-\(index)-literal")
+                Button("秒表时间") { binding.wrappedValue.source = .elapsedTime }
+                    .accessibilityIdentifier("creationTextSourceOption-\(index)-elapsedTime")
                 Button("当前计数") { binding.wrappedValue.source = .counter }
                     .accessibilityIdentifier("creationTextSourceOption-\(index)-counter")
             } label: {
-                LabeledContent("文字来源", value: action.source == .literal ? "固定文字" : "当前计数")
+                LabeledContent("文字来源", value: action.source.rawValue)
                     .frame(minHeight: 32)
             }
             .disabled(editingLocked)
@@ -409,6 +465,11 @@ struct CreationsView: View {
                     .focused($focusedTextID, equals: action.id)
                     .disabled(editingLocked)
                     .accessibilityIdentifier("creationText-\(index)")
+            } else if action.source == .elapsedTime {
+                Text(device.capabilities.display?.refreshMode == .immediate
+                     ? "计时中自动刷新，暂停时定格。显示精度为两位小数，例如 5.32s。"
+                     : "每次执行时显示当前秒数，慢刷屏不连续刷新。")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("读取当前作品的手机计数，直接显示为数字，无需输入变量名。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -433,6 +494,15 @@ struct CreationsView: View {
         } else if action.kind == .incrementCounter {
             Text("在手机端将当前作品计数增加 1，再继续下一个积木。")
                 .font(.footnote).foregroundStyle(.secondary)
+        } else if action.kind == .stopwatch {
+            Picker("秒表操作", selection: binding.operation) {
+                ForEach(StopwatchOperation.allCases, id: \.self) { operation in
+                    Text(operation.title).tag(operation)
+                }
+            }
+            .disabled(editingLocked)
+            .accessibilityIdentifier("creationStopwatchOperation-\(index)")
+            Text(action.operation.hint).font(.footnote).foregroundStyle(.secondary)
         } else if action.kind == .wait {
             Stepper(value: binding.waitSeconds, in: 0.1...10, step: 0.1) {
                 Text("等待：\(action.waitSeconds.formatted(.number.precision(.fractionLength(1)))) 秒")
@@ -533,7 +603,7 @@ struct CreationsView: View {
         editorError = nil
         saveMessage = nil
         let definition = CreationDefinition(id: draftID, name: name, targetID: device.descriptor.id,
-                                            when: trigger, actions: actions.map(\.definition))
+                                            when: trigger, actions: actions.map(\.definition), shakeCooldown: shakeCooldown)
         let targetID = device.descriptor.id
         let generation = device.generation
         let revision = model.selectionRevision
@@ -578,6 +648,7 @@ struct CreationsView: View {
         draftID = UUID().uuidString
         name = "我的作品"
         trigger = .manual
+        shakeCooldown = CreationDefinition.defaultShakeCooldown
         expandedID = nil
         actions = []
         editorError = nil
@@ -657,7 +728,7 @@ struct CreationsView: View {
             return
         }
         let definition = CreationDefinition(id: draftID, name: trimmed, targetID: device.descriptor.id,
-                                            when: trigger, actions: actions.map(\.definition))
+                                            when: trigger, actions: actions.map(\.definition), shakeCooldown: shakeCooldown)
         do { try library.save(definition); name = trimmed; saveMessage = "已保存到本机" }
         catch { editorError = "保存失败：\(error.localizedDescription)" }
     }
@@ -668,6 +739,7 @@ struct CreationsView: View {
         draftID = work.id
         name = work.name
         trigger = work.when
+        shakeCooldown = work.shakeCooldown ?? CreationDefinition.defaultShakeCooldown
         actions = work.actions.map(CreationActionDraft.init)
         scrollTo("draft")
     }
@@ -702,13 +774,33 @@ struct CreationsView: View {
     }
 }
 
+private extension StopwatchOperation {
+    var title: String {
+        switch self {
+        case .start: return "开始或继续"
+        case .pause: return "暂停"
+        case .reset: return "重置"
+        case .toggle: return "切换计时"
+        }
+    }
+    var hint: String {
+        switch self {
+        case .start: return "第一次从零开始，暂停后从上次读数继续。"
+        case .pause: return "定格读数，保留已计时间。"
+        case .reset: return "停止计时并归零。"
+        case .toggle: return "交替开始和暂停。每次开始都从零计时。"
+        }
+    }
+}
+
 private struct CreationActionDraft: Identifiable {
     enum Kind: Equatable {
         case display(DisplayTool)
-        case displayText, incrementCounter, clearDisplay, wait, counterAtLeast
+        case stopwatch, displayText, incrementCounter, clearDisplay, wait, counterAtLeast
         var title: String {
             switch self {
             case .display(let tool): return tool.title
+            case .stopwatch: return "秒表"
             case .displayText: return "显示文字"
             case .incrementCounter: return "手机计数 +1"
             case .clearDisplay: return "清屏"
@@ -717,7 +809,8 @@ private struct CreationActionDraft: Identifiable {
             }
         }
     }
-    enum Source { case literal, counter }
+    enum Source: String { case literal = "固定文字", counter = "当前计数", elapsedTime = "秒表时间" }
+    var operation: StopwatchOperation = .toggle
     let id = UUID()
     var kind: Kind
     var source: Source = .literal
@@ -737,6 +830,7 @@ private struct CreationActionDraft: Identifiable {
 
     init(_ action: CreationAction) {
         switch action.blockID {
+        case .stopwatch: kind = .stopwatch
         case .incrementCounter: kind = .incrementCounter
         case .clearDisplay: kind = .clearDisplay
         case .wait: kind = .wait
@@ -744,6 +838,7 @@ private struct CreationActionDraft: Identifiable {
         default: kind = .displayText
         }
         switch action.input {
+        case .stopwatch(let op): operation = op
         case .display(let drawing):
             kind = .display(drawing.tool)
             switch drawing {
@@ -761,6 +856,7 @@ private struct CreationActionDraft: Identifiable {
             switch binding {
             case .literal(let text): self.text = text
             case .number: source = .counter
+            case .elapsedTime: source = .elapsedTime
             }
         case .wait(let seconds): waitSeconds = seconds
         case .minimumCounter(let value): minimumCounter = value
@@ -770,7 +866,8 @@ private struct CreationActionDraft: Identifiable {
 
     var summary: String? {
         switch kind {
-        case .displayText: return source == .counter ? "当前计数" : (text.isEmpty ? "待输入文字" : text)
+        case .stopwatch: return operation.title
+        case .displayText: return source == .literal ? (text.isEmpty ? "待输入文字" : text) : source.rawValue
         case .incrementCounter, .clearDisplay: return nil
         case .wait: return "\(waitSeconds.formatted(.number.precision(.fractionLength(1)))) 秒"
         case .counterAtLeast: return "达到 \(minimumCounter) 次后继续"
@@ -793,13 +890,19 @@ private struct CreationActionDraft: Identifiable {
                 drawing = .rectangle(x: x, y: y, width: width, height: height, color: color, filled: filled)
             }
             return CreationAction(blockID: tool.blockID, input: .display(drawing))
+        case .stopwatch: return CreationAction(blockID: .stopwatch, input: .stopwatch(operation))
         case .incrementCounter: return CreationAction(blockID: .incrementCounter)
         case .clearDisplay: return CreationAction(blockID: .clearDisplay)
         case .wait: return CreationAction(blockID: .wait, input: .wait(seconds: waitSeconds))
         case .counterAtLeast: return CreationAction(blockID: .counterAtLeast, input: .minimumCounter(minimumCounter))
         case .displayText:
-            return CreationAction(blockID: .displayText,
-                                  input: .text(source == .literal ? .literal(text) : .number(prefix: ""), color: color))
+            let binding: TextBinding
+            switch source {
+            case .literal: binding = .literal(text)
+            case .counter: binding = .number(prefix: "")
+            case .elapsedTime: binding = .elapsedTime
+            }
+            return CreationAction(blockID: .displayText, input: .text(binding, color: color))
         }
     }
 }

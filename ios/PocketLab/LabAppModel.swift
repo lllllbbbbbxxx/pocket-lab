@@ -27,6 +27,7 @@ final class LabAppModel {
     private(set) var discoveryError: String?
     private(set) var connectionErrors: [UUID: String] = [:]
 
+    @ObservationIgnored private(set) var simulatedShakes: [UUID: () -> Void] = [:]
     @ObservationIgnored private var scanner: (any LabTransport)?
     @ObservationIgnored private var scanToken = UUID()
     @ObservationIgnored private var scanTimeout: Task<Void, Never>?
@@ -141,6 +142,11 @@ final class LabAppModel {
                 adapter = StickS3Adapter(descriptor: descriptor, transport: transport,
                                          simulateButton: { transport.emitButton($0) })
                 try registry.register(adapter)
+                simulatedShakes[descriptor.id] = { [weak transport] in
+                    // Send samples through the same framing and threshold path as a physical shake.
+                    transport?.emitIMU(ax: 0, ay: 0, az: 1)
+                    transport?.emitIMU(ax: 0, ay: 0, az: 3.2)
+                }
             } else {
                 adapter = StickS3Adapter(descriptor: descriptor, transport: CoreBluetoothTransport())
                 try registry.register(adapter)
