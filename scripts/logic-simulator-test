@@ -1,0 +1,72 @@
+#!/bin/bash
+# Run the actual editor conversion code and LabCore inside a booted iOS simulator.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+products="$1/Build/Products/Debug-iphonesimulator"
+udid="$2"
+work="$(mktemp -d /private/tmp/pocketlab-logic.XXXXXX)"
+{
+  echo 'import Foundation'
+  echo 'import LabCore'
+  sed -n '/^extension DisplayColor {/,/^}/p' ios/PocketLab/DevicePresentation.swift
+  sed -n -e '/^private extension StopwatchOperation {/,/^}/p' \
+         -e '/^private struct CreationActionDraft:/,/^}/p' \
+         -e '/^private extension NumericComparison {/,/^}/p' ios/PocketLab/CreationsView.swift
+  cat <<'SWIFT'
+@main @MainActor struct Check {
+    static func until(_ test: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if test() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw LabError.timeout("模拟器检查")
+    }
+    static func main() async throws {
+        let m = MockTransport(automaticallyGenerateIMU: false)
+        let registry = DeviceRegistry()
+        let adapter = StickS3Adapter(descriptor:m.device,transport:m)
+        try registry.register(adapter)
+        try await adapter.connect()
+        let runner = CreationRunner(registry:registry)
+        let target = m.device.id
+        let old = #"{"id":"legacy","name":"count","when":{"manual":{}},"actions":[{"blockID":"incrementCounter","input":{"none":{}}},{"blockID":"displayText","input":{"text":{"_0":{"number":{"prefix":"N="}},"color":"white"}}}]}"#
+        let counter = try JSONDecoder().decode(SavedCreation.self,from:Data(old.utf8)).definition(targetID:target)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        let templates: [CreationDefinition] = [counter,CreationTemplates.dice(targetID:target),
+            CreationTemplates.exercise(targetID:target),CreationTemplates.reaction(targetID:target)]
+        for (i,template) in templates.enumerated() {
+            var rows = template.actions.map(CreationActionDraft.init)
+            if i == 1 { rows[0].low = 9; rows[0].high = 9 }
+            let work = CreationDefinition(id:String(i),name:"edited",targetID:target,when:template.when,
+                actions:rows.map(\.definition),shakeCooldown:0)
+            try CreationLibrary(fileURL:url).save(work)
+            let loaded = try CreationLibrary(fileURL:url).works[i].definition(targetID:target)
+            try await runner.start(loaded)
+            for n in 1...(i == 2 ? 5 : 1) {
+                if loaded.when == .manual { try runner.manualTrigger() }
+                else { m.emitIMU(ax:0,ay:0,az:1); m.emitIMU(ax:1,ay:0,az:1) }
+                if i == 3 {
+                    try await until { runner.waitingButton == "A" }
+                    try await Task.sleep(for:.milliseconds(550))
+                    m.emitButton("A")
+                }
+                try await until { runner.completedExecutionCount == n }
+                switch i {
+                case 0: precondition(m.displayedText == "N=1")
+                case 1: precondition(m.displayedText == "9")
+                case 2: precondition(m.displayedText == (n == 5 ? "DONE" : "\(n)/5"))
+                default: precondition(m.displayedText.hasSuffix("ms") && !m.displayedText.contains("FAST"))
+                }
+                print("SIM",i,runner.trace)
+            }
+            runner.stop()
+        }
+        print("SIM editor, save, reload, execute PASS")
+    }
+}
+SWIFT
+} > "$work/Check.swift"
+xcrun --sdk iphonesimulator swiftc -parse-as-library -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+  -target "$(uname -m)-apple-ios17.0-simulator" -I "$products" "$products/LabCore.o" "$work/Check.swift" -o "$work/check"
+xcrun simctl spawn "$udid" "$work/check"
