@@ -1,0 +1,3 @@
+172ca64ca98e4bce63b847477e4b09a4343756437b32c1014a79fe47ff5e92ae  specs/battery-acceptance.md
+9834582cb2bff0c733842e926f2b0ac94578552215cfb98c3968ae4e37d8b38b  packages/LabCore/Tests/LabCoreTests/BatteryTests.swift
+84d33fdc2401dfc4b9e69e923cc1156711135a9a167e570db258c44933c5d8fe  specs/battery-protocol-test.cpp
