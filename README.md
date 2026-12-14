@@ -1,10 +1,12 @@
-# Pocket Lab V0.3.1 屏幕积木
+# Pocket Lab V0.4 组合创作
 
 <img src="docs/brand/pocketlab-logo-horizontal.png" alt="Pocket Lab" width="560">
 
 面向硬件初学者的 iPhone 原生随身创意实验室：Less coding. More tinkering.。设备提供不同的能力，手机用功能积木探索和组合。StickS3 是第一种真实设备，目前通过 BLE 显示文字、接收实体按钮和三轴加速度；独立的 Mock E-Ink 用于验证另一种能力组合。两种模拟设备都明确标识来源，便于不接硬件时学习和测试。
 
-**「作品」新增画点、画线、画矩形和设置亮度，提供「像素机器人」与「摇晃计数」两个示例。** 这些积木继续使用 V0.2 的单设备执行器及现有 StickS3 固件，不增加 BLE 命令。先读 [V0.3 使用说明](docs/creations-v03.md) 和 [验证记录](docs/evidence/v0.3-validation.md)。V0.3.1 在本机模拟器测试，尚未在真机运行。
+**在「作品 → 填入示例」里试试电子骰子、反应力挑战和运动挑战。** 选择模拟设备可直接体验。试完点「停止」，展开步骤修改范围、判断或文字，再保存到本机。也可以从空白草稿开始，用前面步骤的数字来显示、等待或判断。
+
+本分支基于本地 `v0.3.3`，沿用 StickS3 现有固件。参见 [V0.4 操作、执行轨迹及测试边界](docs/evidence/v0.4-validation.md)、[历史绘图作品说明](docs/creations-v03.md) 和 [V0.3 验证记录](docs/evidence/v0.3-validation.md)。
 
 V0.2 的 App 0.2.0/build3 已装到真实 iPhone，按键作品、计数器、原实验功能和超过 60 秒的运动采集已经由用户现场验证，详见 [V0.2 记录](docs/evidence/v0.2-validation.md)。V0.3 核心与模拟器结果单独记录；不能将旧版真机结论直接算作新版通过。
 
@@ -16,7 +18,7 @@ V0.2 的 App 0.2.0/build3 已装到真实 iPhone，按键作品、计数器、�
 
 进入“作品”，选择触发、添加执行动作、点击运行。模拟 A/B 在实验页操作；切换普通页签保持作品运行。计数器只需依次添加“手机计数 +1”和“显示文字”，文字来源选择“当前计数”。停止后不再处理按键。
 
-在设备页点“添加虚拟墨水屏”，它允许 UTF-8 文字、只提供黑白，没有按键和运动区块。作品选择“手机手动触发”，复用同一个显示积木；切换目标会停止作品。Mock E-Ink 不代表真实电子墨水屏已经兼容。本分支 `feat/display-blocks` 基于 `feat/v0.3-composable-creations`，`main` 保留已验收基线，见 [版本管理规则](docs/version-control.md)。
+在设备页点“添加虚拟墨水屏”，它允许 UTF-8 文字、只提供黑白，没有按键和运动区块。作品选择“手机手动触发”，复用同一个显示积木；切换目标会停止作品。Mock E-Ink 不代表真实电子墨水屏已经兼容。见 [版本管理规则](docs/version-control.md)。
 
 最低 iOS 17，Swift Package 无第三方依赖。本机已验证 Xcode 26.0.1 / Swift 6.2 / iOS 26.0 SDK，基线在 iPhone 15 / iOS 27.3 与 StickS3 上进行过真实测试。真实入口不会自动回退模拟；硬件备份、个人签名和原始交接日志仅留在本机，详见[版本管理与证据边界](docs/version-control.md)。
 
@@ -53,7 +55,7 @@ xcodebuild -project ios/PocketLab.xcodeproj -scheme PocketLab \
 
 UI 测试保留模拟器的本地 ad hoc 签名，不需要开发者证书；不要把真机无签名 build 的参数带入 test。若在受限沙箱中运行，SwiftPM manifest sandbox、Xcode 缓存或 CoreSimulator 服务可能需要允许本地开发工具运行。所有实际失败与修复后的日志均保留于 `docs/evidence/`。
 
-独立从 GitHub 克隆不包含上一级旧鼠标工程，完整 `verify-fingerprints.py` 会如实报告这些原工程文件缺失；不能把它记为通过。仅核验本仓库的固定契约/测试/受保护源代码可运行 `shasum -a 256 -c specs/*FROZEN.sha256`。本机完整检查已经通过，证据范围见版本管理文档。
+独立从 GitHub 克隆不包含上一级旧鼠标工程，完整 `verify-fingerprints.py` 会如实报告这些原工程文件缺失；不能把它记为通过。仅核验本仓库的固定契约/测试/受保护源代码可运行 `shasum -a 256 -c specs/*FROZEN.sha256`。旧冻结清单与当前版本的差异见对应版本验证记录。
 
 ## 项目怎么分工
 
