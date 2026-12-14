@@ -1,6 +1,6 @@
 import Foundation
 
-public enum CapabilityID: String, Hashable, Sendable { case display, buttons, acceleration }
+public enum CapabilityID: String, Hashable, Sendable { case display, buttons, acceleration, battery }
 public enum DisplayColor: String, CaseIterable, Hashable, Codable, Sendable { case black, white, red, green, blue, yellow }
 public enum TextEncoding: String, Sendable { case ascii, utf8 }
 public enum DisplayRefreshMode: String, Sendable { case immediate, explicitRefresh }
@@ -42,12 +42,16 @@ public struct DeviceCapabilities: Sendable {
     public let display: DisplayCapability?
     public let buttons: ButtonCapability?
     public let acceleration: AccelerationCapability?
-    public init(display: DisplayCapability? = nil, buttons: ButtonCapability? = nil, acceleration: AccelerationCapability? = nil) {
+    public let battery: Bool
+    public init(display: DisplayCapability? = nil, buttons: ButtonCapability? = nil,
+                acceleration: AccelerationCapability? = nil, battery: Bool = false) {
+        self.battery = battery
         self.display = display; self.buttons = buttons; self.acceleration = acceleration
     }
     public func supports(_ capability: CapabilityID) -> Bool {
         switch capability {
         case .display: return display != nil
+        case .battery: return battery
         case .buttons: return buttons != nil
         case .acceleration: return acceleration != nil
         }
@@ -57,6 +61,7 @@ public enum CapabilityOperation: Sendable {
     case displayText(text: String, color: DisplayColor)
     case display(DisplayAction)
     case clearDisplay
+    case readBattery
     case observeButtons
     case startAcceleration(hz: Int)
     case stopAcceleration
@@ -155,6 +160,7 @@ public enum DeviceArchitectureError: Error, Equatable, LocalizedError {
     var events: [SourcedDeviceEvent] { get }
     var logs: [SourcedDeviceLog] { get }
     var motion: MotionSnapshot? { get }
+    var batteryPercent: Int? { get }
     var buttonCount: Int { get }
     var lastError: String? { get }
     var lastPingMilliseconds: Double? { get }
@@ -170,6 +176,10 @@ public enum DeviceArchitectureError: Error, Equatable, LocalizedError {
     func exportLogs() -> String
     func subscribeUpdates(_ observer: @escaping @MainActor (DeviceAdapterUpdate) -> Void) throws -> UUID
     func unsubscribeUpdates(_ token: UUID)
+}
+
+public extension DeviceAdapter {
+    var batteryPercent: Int? { nil }
 }
 
 /// Synchronous delivery is separate from the bounded UI history: a burst cannot
@@ -212,6 +222,8 @@ public enum DeviceArchitectureError: Error, Equatable, LocalizedError {
         case .clearDisplay:
             guard let display = caps.display else { throw DeviceArchitectureError.unsupportedCapability(.display) }
             guard display.supportsClear else { throw DeviceArchitectureError.unsupportedOperation("clearDisplay") }
+        case .readBattery:
+            guard caps.battery else { throw DeviceArchitectureError.unsupportedCapability(.battery) }
         case .observeButtons:
             guard caps.buttons != nil else { throw DeviceArchitectureError.unsupportedCapability(.buttons) }
         case .startAcceleration(let hz):

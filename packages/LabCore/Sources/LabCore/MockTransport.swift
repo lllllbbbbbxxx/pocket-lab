@@ -11,6 +11,7 @@ import Foundation
     public var holdResponses = false
     public var holdSendCompletion = false
     public var notificationChunkSize = 20
+    public var batteryReading: JSONValue = .null
     public var capabilities: [String] = ["device.info", "ping", "display.text", "display.clear", "display.pixel", "display.line", "display.rect", "display.brightness", "button.pressed", "imu.start", "imu.stop", "imu.sample"]
     public private(set) var displayedText = ""
     public private(set) var textColor = "white"
@@ -121,10 +122,11 @@ import Foundation
         }
         guard let command = request.command, capabilities.contains(command) else { return rejected("unsupported_command", "unknown command") }
         let p = request.payload
-        if ["device.info", "ping", "display.clear", "imu.stop"].contains(command), !p.isEmpty {
+        if ["device.info", "device.battery", "ping", "display.clear", "imu.stop"].contains(command), !p.isEmpty {
             return rejected("invalid_payload", "此指令要求空 payload")
         }
         switch command {
+        case "device.battery": result = ["percent": batteryReading]
         case "device.info":
             result = ["protocol": .number(1), "model": .string("StickS3 Simulator"), "firmware": .string("mock-0.1.0"),
                       "capabilities": .array(capabilities.map(JSONValue.string)), "max_message": .number(1024),

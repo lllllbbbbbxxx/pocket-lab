@@ -151,6 +151,7 @@ import Observation
                 return .completed
             case .display(let action): throw DeviceArchitectureError.unsupportedOperation(action.tool.title)
             case .clearDisplay: throw DeviceArchitectureError.unsupportedOperation("clearDisplay")
+            case .readBattery: throw DeviceArchitectureError.unsupportedCapability(.battery)
             case .observeButtons: throw DeviceArchitectureError.unsupportedCapability(.buttons)
             case .startAcceleration, .stopAcceleration: throw DeviceArchitectureError.unsupportedCapability(.acceleration)
             }

@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 public enum BlockID: String, CaseIterable, Hashable, Codable, Sendable {
-    case randomNumber, compare, waitForButton
+    case randomNumber, compare, waitForButton, batteryLevel
     case stopwatch, elapsedTime
     case drawPixel, drawLine, drawRectangle, setBrightness
     case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter, wait, counterAtLeast
@@ -66,6 +66,10 @@ public enum BlockCatalog {
             resultDescription: "返回条件结果", errorDescriptions: ["缺少上下文", "阈值无效", "操作已取消"])
     ]
     public static let standard: [BlockDefinition] = DisplayTool.allCases.map(\.definition) + [
+        BlockDefinition(id: .batteryLevel, name: "读取电量", description: "读取目标设备的剩余电量，可用于显示和判断。", category: "设备", kind: .action,
+            input: [], output: [BlockField(name: "percent", type: "Int", description: "剩余电量百分比", required: true)],
+            requiredCapabilities: [.battery], executionLocations: [.device], constraints: ["0 到 100 的整数，部分设备按电压估算"],
+            resultDescription: "返回本次设备读数", errorDescriptions: ["设备未连接", "不支持电量", "读数不可用"]),
         BlockDefinition(id: .displayText, name: "显示文字", description: "将文字交给指定设备，等待设备完成显示。", category: "显示", kind: .action,
             input: [BlockField(name: "text", type: "String", description: "需要显示的文字", required: true),
                     BlockField(name: "color", type: "DisplayColor", description: "设备支持的文字颜色", required: true)],
@@ -202,6 +206,7 @@ public enum BlockCatalog {
         switch (blockID, input) {
         case (.displayText, .displayText(let text, let color)): return .displayText(text: text, color: color)
         case (let id, .display(let action)) where id == action.tool.blockID: return .display(action)
+        case (.batteryLevel, .none): return .readBattery
         case (.clearDisplay, .none): return .clearDisplay
         case (.buttonEvents, .none): return .observeButtons
         case (.startAcceleration, .sampleRate(let hz)): return .startAcceleration(hz: hz)

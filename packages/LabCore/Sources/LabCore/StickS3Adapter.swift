@@ -6,6 +6,12 @@ import Observation
     public let descriptor: DeviceDescriptor
     public private(set) var events: [SourcedDeviceEvent] = []
     public private(set) var logs: [SourcedDeviceLog] = []
+    private var batterySample: (generation: UInt64, percent: Int)?
+    @ObservationIgnored private var batteryMonitor: Task<Void, Never>?
+    public var batteryPercent: Int? {
+        guard state == .ready, let batterySample, batterySample.generation == generation else { return nil }
+        return batterySample.percent
+    }
     private var operationError: String?
     @ObservationIgnored private let session: DeviceSession
     @ObservationIgnored private let tappedTransport: SourceCapturingTransport
@@ -62,7 +68,7 @@ import Observation
         let buttons = info.supports("button.pressed") ? ButtonCapability(names: ["A", "B"]) : nil
         let motion = ["imu.start", "imu.stop", "imu.sample"].allSatisfy(info.supports)
             ? AccelerationCapability(unit: "g", minimumHz: 1, maximumHz: 20, defaultHz: 10) : nil
-        return DeviceCapabilities(display: display, buttons: buttons, acceleration: motion)
+        return DeviceCapabilities(display: display, buttons: buttons, acceleration: motion, battery: info.supports("device.battery"))
     }
     public var motion: MotionSnapshot? {
         // Preserve interrupted experiment statistics after a disconnect; an adapter
@@ -136,6 +142,7 @@ import Observation
             case .display(let drawing):
                 _ = try await runDiagnostic(drawing.diagnosticRequest)
                 output = .completed
+            case .readBattery: output = .number(try await readBattery(epoch: epoch))
             case .observeButtons: output = .observingButtons
             case .startAcceleration(let hz):
                 try await session.startIMU(hz: hz)
@@ -311,9 +318,41 @@ import Observation
         publishConnectionIfChanged()
         for value in newEvents { updates.publish(.event(value)) }
     }
+    private func readBattery(epoch: UInt64) async throws -> Int {
+        do {
+            let response = try await session.request("device.battery")
+            try verifyCompletion(epoch)
+            guard let percent = response.payload["percent"]?.integer, (0...100).contains(percent) else {
+                throw DeviceArchitectureError.deviceFailure("设备电量读数无效")
+            }
+            batterySample = (epoch, percent)
+            return percent
+        } catch {
+            if generation == epoch && !Task.isCancelled { batterySample = nil }
+            throw error
+        }
+    }
+
+    private func updateBatteryMonitor() {
+        batteryMonitor?.cancel()
+        batteryMonitor = nil
+        batterySample = nil
+        guard state == .ready, capabilities.battery else { return }
+        let epoch = generation
+        batteryMonitor = Task { @MainActor [weak self] in
+            while !Task.isCancelled, self?.generation == epoch, self?.state == .ready {
+                // The monitor owns no transport callback and never queues a second refresh.
+                // A failed read clears the value. User-initiated blocks propagate their error.
+                _ = try? await self?.readBattery(epoch: epoch)
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+    }
+
     private func publishConnectionIfChanged() {
         guard state != publishedState || generation != publishedGeneration else { return }
         publishedState = state; publishedGeneration = generation
+        updateBatteryMonitor()
         updates.publish(.connectionChanged(state: publishedState, generation: publishedGeneration))
     }
 }

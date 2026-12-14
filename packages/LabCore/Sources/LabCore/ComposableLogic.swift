@@ -136,6 +136,7 @@ extension CreationAction {
     var outputRange: ClosedRange<Int>? {
         switch (blockID, input) {
         case (.randomNumber, .random(let low, let high)) where low <= high: return low...high
+        case (.batteryLevel, .none): return 0...100
         case (.incrementCounter, .none): return 1...Int.max
         case (.waitForButton, .button(_, let seconds)) where (1...30).contains(seconds): return 0...Int(ceil(seconds * 1000))
         default: return nil
