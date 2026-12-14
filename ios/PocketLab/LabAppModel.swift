@@ -23,7 +23,17 @@ final class LabAppModel {
     private(set) var isForeground = true
     private(set) var discoveryMode: DiscoveryMode?
     private(set) var discoveryState: ConnectionState = .idle
-    private(set) var discoveredDevices: [DeviceDescriptor] = []
+    private var advertisedDevices: [DeviceDescriptor] = []
+    private var systemDevices: [DeviceDescriptor] = []
+    var systemDeviceIDs: Set<UUID> { Set(systemDevices.map(\.id)) }
+    var discoveredDevices: [DeviceDescriptor] {
+        let linked = systemDeviceIDs
+        return systemDevices + advertisedDevices.filter { !linked.contains($0.id) }
+    }
+    private(set) var scanHint: String?
+    private(set) var recentDevice: DeviceDescriptor?
+    private let recentDeviceURL: URL
+    private let makeBluetooth: @MainActor () -> any BluetoothTransport
     private(set) var discoveryError: String?
     private(set) var connectionErrors: [UUID: String] = [:]
 
@@ -46,7 +56,14 @@ final class LabAppModel {
         }
     }
 
-    init() {
+    init(recentDeviceURL: URL = URL.cachesDirectory.appendingPathComponent("PocketLab-recent-ble"),
+         makeBluetooth: @escaping @MainActor () -> any BluetoothTransport = { CoreBluetoothTransport() }) {
+        self.recentDeviceURL = recentDeviceURL
+        self.makeBluetooth = makeBluetooth
+        if let text = try? String(contentsOf: recentDeviceURL, encoding: .utf8),
+           let id = UUID(uuidString: text) {
+            recentDevice = DeviceDescriptor(id: id, name: "Pocket Lab StickS3")
+        }
         let registry = DeviceRegistry()
         self.registry = registry
         executor = BlockExecutor(registry: registry)
@@ -70,32 +87,51 @@ final class LabAppModel {
     private func chooseDiscovery(_ mode: DiscoveryMode) {
         stopScan()
         discoveryMode = mode
-        discoveredDevices = []
+        resetResults()
+    }
+
+    private func resetResults() {
+        advertisedDevices = []
+        systemDevices = []
         discoveryError = nil
+        scanHint = nil
     }
 
     func scan() {
-        guard let mode = discoveryMode else { return }
+        guard isForeground, let mode = discoveryMode else { return }
         stopScan()
-        discoveredDevices = []
-        discoveryError = nil
+        resetResults()
         let token = UUID()
         scanToken = token
-        let transport: any LabTransport = mode == .mock ? MockTransport() : CoreBluetoothTransport()
+        let transport: any LabTransport
+        if mode == .bluetooth {
+            let bluetooth = makeBluetooth()
+            bluetooth.onSystemDevices = { [weak self] snapshot in
+                guard let self, self.scanToken == token else { return }
+                var seen = Set<UUID>()
+                self.systemDevices = snapshot.filter { !$0.isMock && seen.insert($0.id).inserted }
+            }
+            transport = bluetooth
+        } else {
+            transport = MockTransport()
+        }
         scanner = transport
         transport.onEvent = { [weak self] event in
             guard let self, self.scanToken == token else { return }
             switch event {
             case .discovered(let descriptor):
-                if !self.discoveredDevices.contains(where: { $0.id == descriptor.id }) {
-                    self.discoveredDevices.append(descriptor)
+                if descriptor.isMock == (mode == .mock),
+                   !self.advertisedDevices.contains(where: { $0.id == descriptor.id }) {
+                    self.advertisedDevices.append(descriptor)
                 }
             case .unavailable(let reason):
                 self.stopScan()
+                self.resetResults()
                 self.discoveryError = reason.message
                 self.discoveryState = .failed(reason.message)
             case .failed(let message, _):
                 self.stopScan()
+                self.resetResults()
                 self.discoveryError = message
                 self.discoveryState = .failed(message)
             default: break
@@ -106,6 +142,9 @@ final class LabAppModel {
             do { try await Task.sleep(for: .seconds(10)) } catch { return }
             guard let self, self.scanToken == token else { return }
             self.stopScan()
+            if mode == .bluetooth && self.discoveredDevices.isEmpty {
+                self.scanHint = "10 秒内没找到设备。请确认设备已开机，断开其他手机或蓝牙工具的连接后再扫描。"
+            }
         }
         transport.startScan()
     }
@@ -114,6 +153,7 @@ final class LabAppModel {
         scanToken = UUID()
         scanTimeout?.cancel()
         scanTimeout = nil
+        (scanner as? any BluetoothTransport)?.onSystemDevices = nil
         scanner?.onEvent = nil
         scanner?.stopScan()
         scanner?.disconnect()
@@ -123,16 +163,20 @@ final class LabAppModel {
 
     func finishDiscovery() {
         stopScan()
-        discoveredDevices = []
+        resetResults()
         discoveryMode = nil
-        discoveryError = nil
     }
 
     func connectDiscovered(_ descriptor: DeviceDescriptor) {
+        guard isForeground else { return }
         finishDiscovery()
         do {
             let adapter: any DeviceAdapter
             if let existing = try? registry.adapter(for: descriptor.id) {
+                guard existing.descriptor.isMock == descriptor.isMock else {
+                    discoveryError = "设备身份冲突，请重新扫描"
+                    return
+                }
                 adapter = existing
             } else if descriptor.isMock {
                 let transport = MockTransport(automaticallyGenerateIMU: true)
@@ -148,7 +192,7 @@ final class LabAppModel {
                     transport?.emitIMU(ax: 0, ay: 0, az: 3.2)
                 }
             } else {
-                adapter = StickS3Adapter(descriptor: descriptor, transport: CoreBluetoothTransport())
+                adapter = StickS3Adapter(descriptor: descriptor, transport: makeBluetooth())
                 try registry.register(adapter)
             }
             selectedDeviceID = adapter.descriptor.id
@@ -175,16 +219,25 @@ final class LabAppModel {
     }
 
     func connectTarget(_ id: UUID) {
-        guard let adapter = try? registry.adapter(for: id), connecting[id] == nil,
-              adapter.state != .ready else { return }
+        guard isForeground, let adapter = try? registry.adapter(for: id), connecting[id] == nil else { return }
+        switch adapter.state {
+        case .idle, .failed: break
+        default: return
+        }
         connectionErrors[id] = nil
         let token = UUID()
         let task = Task { @MainActor [weak self, adapter] in
             defer {
                 if self?.connecting[id]?.token == token { self?.connecting[id] = nil }
             }
-            do { try await adapter.connect() }
-            catch {
+            do {
+                try await adapter.connect()
+                guard let self, !Task.isCancelled, self.connecting[id]?.token == token,
+                      self.isForeground, adapter.state == .ready, !adapter.descriptor.isMock else { return }
+                self.recentDevice = adapter.descriptor
+                // A local shortcut only. Neither session state nor capabilities survive launch.
+                try? id.uuidString.write(to: self.recentDeviceURL, atomically: true, encoding: .utf8)
+            } catch {
                 if !Task.isCancelled, self?.connecting[id]?.token == token {
                     self?.connectionErrors[id] = error.localizedDescription
                 }
@@ -208,6 +261,7 @@ final class LabAppModel {
         creationRunner.setForeground(foreground)
         if !foreground {
             stopScan()
+            resetResults()
             for attempt in connecting.values { attempt.task.cancel() }
             connecting.removeAll()
         }

@@ -14,6 +14,17 @@ struct DeviceView: View {
                     connectionSection(device)
                     registeredDevicesSection
                 }
+                if model.discoveryMode != .mock, let recent = model.recentDevice,
+                   !model.devices.contains(where: { $0.descriptor.id == recent.id }),
+                   !model.discoveredDevices.contains(where: { $0.id == recent.id }) {
+                    Section("上次连接") {
+                        Button { model.connectDiscovered(recent) } label: {
+                            option("\(recent.name) · \(recent.id.uuidString.suffix(4))",
+                                   "尝试重新连接 · 尚未确认在线", icon: "arrow.clockwise", tint: .blue)
+                        }
+                        .accessibilityIdentifier("connectRecent")
+                    }
+                }
                 if model.discoveryMode != nil {
                     discoverySection
                 } else {
@@ -120,13 +131,18 @@ struct DeviceView: View {
                     Button("停止扫描", action: model.stopScan).accessibilityIdentifier("stopScan")
                 }
             } else {
-                Button("扫描设备", action: model.scan).accessibilityIdentifier("scan")
+                if let hint = model.scanHint {
+                    Text(hint).font(.subheadline).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("emptyScanHint")
+                }
+                Button(model.scanHint == nil ? "扫描设备" : "重新扫描", action: model.scan)
+                    .accessibilityIdentifier("scan")
             }
             ForEach(model.discoveredDevices) { descriptor in
                 Button { model.connectDiscovered(descriptor) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(descriptor.name)
-                        Text(descriptor.isMock ? "模拟设备 · 轻点连接" : "蓝牙设备 · 轻点连接")
+                        Text(discoveryDetail(descriptor))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(minHeight: 40)
@@ -136,6 +152,17 @@ struct DeviceView: View {
             Button("返回设备列表", action: model.finishDiscovery)
                 .accessibilityIdentifier("cancelDiscovery")
         }
+    }
+
+    private func discoveryDetail(_ descriptor: DeviceDescriptor) -> String {
+        if descriptor.isMock { return "模拟设备 · 轻点连接" }
+        let suffix = descriptor.id.uuidString.suffix(4)
+        if let device = model.devices.first(where: { $0.descriptor.id == descriptor.id }),
+           device.state == .ready || isConnecting(device.state) {
+            return "\(device.state.label) · \(suffix) · 轻点选择"
+        }
+        let source = model.systemDeviceIDs.contains(descriptor.id) ? "扫描时本机已连接" : "附近广播"
+        return "\(source) · \(suffix) · 轻点连接"
     }
 
     private var registeredDevicesSection: some View {

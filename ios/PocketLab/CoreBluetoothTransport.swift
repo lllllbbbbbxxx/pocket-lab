@@ -2,11 +2,17 @@ import Foundation
 @preconcurrency import CoreBluetooth
 import LabCore
 
+@MainActor protocol BluetoothTransport: LabTransport {
+    var onSystemDevices: (([DeviceDescriptor]) -> Void)? { get set }
+}
+
 /// Only this adapter knows Core Bluetooth. UI and Session see framed bytes instead.
 /// All delegate callbacks arrive on the main queue, matching LabTransport's MainActor.
 @MainActor
-final class CoreBluetoothTransport: NSObject, LabTransport {
+final class CoreBluetoothTransport: NSObject, BluetoothTransport {
     var onEvent: ((TransportEvent) -> Void)?
+    var onSystemDevices: (([DeviceDescriptor]) -> Void)?
+    private var systemRefresh: Task<Void, Never>?
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var peripheralDelegate: PeripheralCallbacks?
@@ -40,7 +46,9 @@ final class CoreBluetoothTransport: NSObject, LabTransport {
 
     func stopScan() {
         wantsScan = false
-        central?.stopScan()
+        systemRefresh?.cancel()
+        systemRefresh = nil
+        if let central, central.state == .poweredOn, central.isScanning { central.stopScan() }
     }
 
     func connect(to device: DeviceDescriptor, generation: UInt64) {
@@ -58,12 +66,11 @@ final class CoreBluetoothTransport: NSObject, LabTransport {
     }
 
     func disconnect() {
-        wantsScan = false
+        stopScan()
         wantsConnection = false
         connectionStarted = false
         subscribed = false
         finishWrite(.failure(LabError.disconnected("连接已关闭")))
-        central?.stopScan()
         peripheral?.delegate = nil
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         central?.delegate = nil
@@ -85,8 +92,24 @@ final class CoreBluetoothTransport: NSObject, LabTransport {
         if wantsScan {
             central.scanForPeripherals(withServices: [serviceID],
                                        options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            // A single-central peripheral may no longer advertise while iOS holds the link.
+            // Only look up our service, and only during this foreground scan.
+            systemRefresh?.cancel()
+            systemRefresh = Task { @MainActor [weak self, weak central] in
+                for _ in 0..<5 {
+                    guard !Task.isCancelled, let self, let central, central === self.central,
+                          self.wantsScan, central.state == .poweredOn else { return }
+                    let peers = central.retrieveConnectedPeripherals(withServices: [self.serviceID])
+                    self.onSystemDevices?(peers.map {
+                        DeviceDescriptor(id: $0.identifier, name: $0.name ?? "Pocket Lab 兼容设备")
+                    })
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
         } else if wantsConnection, !connectionStarted, let selected {
-            guard let device = central.retrievePeripherals(withIdentifiers: [selected.id]).first else {
+            let linked = central.retrieveConnectedPeripherals(withServices: [serviceID])
+                .first { $0.identifier == selected.id }
+            guard let device = linked ?? central.retrievePeripherals(withIdentifiers: [selected.id]).first else {
                 fail("找不到已选设备，请重新扫描")
                 return
             }
@@ -232,6 +255,7 @@ extension CoreBluetoothTransport: @preconcurrency CBCentralManagerDelegate {
             onEvent?(.unavailable(.unsupported))
         case .resetting:
             if wantsConnection { fail("蓝牙系统正在重置") }
+            else if wantsScan { onSystemDevices?([]) }
         case .unknown: break // Session's finite scan/connect deadline still applies.
         @unknown default: fail("未知蓝牙系统状态")
         }
