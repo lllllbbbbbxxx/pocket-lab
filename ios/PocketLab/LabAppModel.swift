@@ -180,6 +180,8 @@ final class LabAppModel {
                 adapter = existing
             } else if descriptor.isMock {
                 let transport = MockTransport(automaticallyGenerateIMU: true)
+                transport.capabilities.append("device.battery")
+                transport.batteryReading = .number(76)
                 if ProcessInfo.processInfo.arguments.contains("--mock-timeout") {
                     transport.droppedCommands = ["display.text"]
                 }

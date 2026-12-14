@@ -28,6 +28,7 @@ struct TargetSummary: View {
                     .foregroundStyle(.tint).accessibilityHidden(true)
                 Text(device.descriptor.isMock ? device.descriptor.name.replacingOccurrences(of: " 模拟设备", with: "") : device.descriptor.name)
                     .font(.subheadline.bold())
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     .accessibilityLabel(device.descriptor.name)
                     .accessibilityIdentifier("targetDevice")
                 if device.descriptor.isMock {
@@ -39,6 +40,21 @@ struct TargetSummary: View {
                 }
             }
             if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+            if device.state == .ready && device.capabilities.battery {
+                let level = device.batteryPercent
+                let icon = min(100, ((level ?? 0) + 12) / 25 * 25)
+                HStack(spacing: 3) {
+                    Image(systemName: level == nil ? "battery.0percent" : "battery.\(icon)percent")
+                    Text(level.map { "≈\($0)%" } ?? "—")
+                }
+                .font(.caption.monospacedDigit())
+                .fixedSize()
+                .foregroundStyle((level ?? 100) <= 20 ? Color.red : Color.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("设备估算电量")
+                .accessibilityValue(level.map { "\($0)%" } ?? "暂无读数")
+                .accessibilityIdentifier("deviceBattery")
+            }
             HStack(spacing: 6) {
                 Circle().fill(device.state == .ready ? Color.green : isConnecting(device.state) ? .orange : .secondary)
                     .frame(width: 7, height: 7)

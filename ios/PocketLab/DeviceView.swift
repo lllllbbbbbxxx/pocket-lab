@@ -231,7 +231,11 @@ struct DeviceView: View {
             if let acceleration = device.capabilities.acceleration {
                 LabeledContent("加速度", value: "\(acceleration.minimumHz)…\(acceleration.maximumHz) Hz · \(acceleration.unit)")
             }
-            if device.capabilities.display == nil && device.capabilities.buttons == nil && device.capabilities.acceleration == nil {
+            if device.state == .ready && device.capabilities.battery {
+                LabeledContent("设备电量（估算）", value: device.batteryPercent.map { "\($0)%" } ?? "暂无读数")
+                Text("连接时读取，前台每分钟更新。").font(.footnote).foregroundStyle(.secondary)
+            }
+            if device.capabilities.display == nil && device.capabilities.buttons == nil && device.capabilities.acceleration == nil && !device.capabilities.battery {
                 Text("连接完成后显示设备声明的能力。").foregroundStyle(.secondary)
             }
         }

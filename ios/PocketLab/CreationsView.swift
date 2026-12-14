@@ -169,6 +169,10 @@ struct CreationsView: View {
                 }
             }
             Section("数字与判断") {
+                if device.capabilities.battery {
+                    Button("读取电量") { appendAction(.battery) }
+                        .accessibilityIdentifier("addBattery")
+                }
                 Button("生成随机数") { appendAction(.random) }
                     .accessibilityIdentifier("addRandom")
                 Button("如果满足，否则") { appendAction(.branch) }
@@ -617,7 +621,10 @@ struct CreationsView: View {
     @ViewBuilder
     private func primitiveFields(_ binding: Binding<CreationActionDraft>, index: Int) -> some View {
         let action = binding.wrappedValue
-        if action.kind == .random {
+        if action.kind == .battery {
+            Text(device.capabilities.battery ? "读取设备的估算电量（0 到 100）。下一步可显示这个数字，或判断电量是否过低。" : "当前设备未提供电量。")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else if action.kind == .random {
             numberField("最小值", binding.low)
             numberField("最大值", binding.high)
             if action.low > action.high || action.low < -9999 || action.high > 9999 {
@@ -869,7 +876,10 @@ struct CreationsView: View {
         if kind == .response { draft.button = buttonNames.first ?? "A" }
         if let previous = actions.last(where: { $0.givesNumber }) {
             draft.number = .step(previous.id)
-            if kind == .displayText && previous.kind == .random { draft.source = .result }
+            if kind == .displayText && (previous.kind == .random || previous.kind == .battery) {
+                draft.source = .result
+                if previous.kind == .battery { draft.suffix = "%" }
+            }
         }
         actions.append(draft)
         expandedID = draft.id
@@ -1015,11 +1025,12 @@ private extension StopwatchOperation {
 
 private struct CreationActionDraft: Identifiable {
     enum Kind: Equatable {
-        case random, branch, response
+        case random, branch, response, battery
         case display(DisplayTool)
         case stopwatch, displayText, incrementCounter, clearDisplay, wait, counterAtLeast
         var title: String {
             switch self {
+            case .battery: return "读取电量"
             case .random: return "生成随机数"
             case .branch: return "如果满足，否则"
             case .response: return "等待按键"
@@ -1046,7 +1057,7 @@ private struct CreationActionDraft: Identifiable {
     var threshold = 5
     var choices: [CreationActionDraft] = []
     var cost: Int { kind == .branch ? 3 : 1 }
-    var givesNumber: Bool { kind == .random || kind == .incrementCounter || kind == .response }
+    var givesNumber: Bool { kind == .battery || kind == .random || kind == .incrementCounter || kind == .response }
     var kind: Kind
     var source: Source = .literal
     var text = ""
@@ -1073,6 +1084,7 @@ private struct CreationActionDraft: Identifiable {
     init(_ action: CreationAction) {
         id = action.stepID ?? UUID()
         switch action.blockID {
+        case .batteryLevel: kind = .battery
         case .stopwatch: kind = .stopwatch
         case .incrementCounter: kind = .incrementCounter
         case .clearDisplay: kind = .clearDisplay
@@ -1117,6 +1129,7 @@ private struct CreationActionDraft: Identifiable {
 
     var summary: String? {
         switch kind {
+        case .battery: return "设备剩余电量（%）"
         case .random: return "\(low) 到 \(high) 之间的整数"
         case .response: return "按 \(button) · 最多等 \(Int(timeout)) 秒"
         case .branch: return "\(comparison.title) \(threshold) · 满足时 \(choices[0].kind.title)，否则 \(choices[1].kind.title)"
@@ -1139,6 +1152,7 @@ private struct CreationActionDraft: Identifiable {
 
     private var unkeyed: CreationAction {
         switch kind {
+        case .battery: return .init(blockID: .batteryLevel)
         case .random: return .init(blockID: .randomNumber, input: .random(low, high))
         case .response: return .init(blockID: .waitForButton, input: .button(button, timeout: timeout))
         case .branch: return .init(blockID: .compare, input: .branch(number, comparison, threshold,
