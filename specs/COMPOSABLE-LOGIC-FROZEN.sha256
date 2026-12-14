@@ -1,0 +1,3 @@
+8710debea6bbb8339fd75240fd73db313e516bbce7ea21c2a9fd5ec4d8a499ba  specs/composable-logic-acceptance.md
+362cf0eb2fbb3978587a8626cdfb63639c6a3b4f61dca885d7fbf4762eb3326f  packages/LabCore/Tests/LabCoreTests/ComposableLogicTests.swift
+aef477d34cc104aac6853aed0c4e65ca95a1336ed1b1b9af0b013289c814b46d  ios/PocketLabUITests/LogicUITests.swift
