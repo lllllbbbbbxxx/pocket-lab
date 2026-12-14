@@ -303,7 +303,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
                 throw CreationError.invalidDefinition("摇晃触发需要目标支持10 Hz加速度采集")
             }
             guard adapter.motion?.isStreaming != true ||
-                  (ownsMotionStream && definition?.targetID == candidate.targetID && boundGeneration == adapter.generation) else {
+                  // The initial check may see our own stop still awaiting its reply.
+                  // start() awaits that task and validates the stream again before acquisition.
+                  ((ownsMotionStream || motionStop != nil) && definition?.targetID == candidate.targetID &&
+                   boundGeneration == adapter.generation) else {
                 throw DeviceArchitectureError.busy
             }
         }
@@ -579,7 +582,9 @@ public enum CreationError: Error, Equatable, LocalizedError {
            let adapter = try? registry.adapter(for: definition.targetID), adapter.state == .ready,
            adapter.generation == generation, adapter.motion?.isStreaming == true {
             let targetID = definition.targetID
-            motionStop = Task { @MainActor [executor] in
+            motionStop = Task { @MainActor [weak self, executor] in
+                defer { self?.motionStop = nil }
+                guard adapter.state == .ready, adapter.generation == generation else { return }
                 _ = try? await executor.execute(.stopAcceleration, targetID: targetID)
             }
         }
