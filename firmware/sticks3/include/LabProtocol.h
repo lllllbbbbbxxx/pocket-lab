@@ -86,7 +86,7 @@ class JSON {
 
 // Envelope validation is shared by host fixture tests and firmware requests.
 bool validateEnvelope(const JSON& json);
-enum class Command { info, ping, text, clear, pixel, line, rect, brightness, imuStart, imuStop, memory, unknown };
+enum class Command { info, ping, text, clear, pixel, line, rect, brightness, imuStart, imuStop, memory, battery, unknown };
 struct Request {
   std::string id, text, color;
   Command command = Command::unknown;

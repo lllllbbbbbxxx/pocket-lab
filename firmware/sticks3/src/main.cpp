@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include "LabProtocol.h"
+#include "Battery.h"
 
 using namespace pocketlab;
 namespace {
@@ -66,8 +67,9 @@ uint16_t displayColor(const std::string& name) {
 std::string capabilityPayload() {
   std::string caps = "[\"device.info\",\"ping\",\"display.text\",\"display.clear\",\"display.pixel\",\"display.line\",\"display.rect\",\"display.brightness\",\"button.pressed\",\"device.memory\"";
   if (imuAvailable) caps += ",\"imu.start\",\"imu.stop\",\"imu.sample\"";
+  if (!batteryPayload(M5.Power.getBatteryLevel()).empty()) caps += ",\"device.battery\"";
   caps += "]";
-  return "{\"protocol\":1,\"model\":\"StickS3\",\"firmware\":\"pocketlab-0.1.0\",\"capabilities\":" + caps + ",\"max_message\":1024,\"imu_available\":" + (imuAvailable ? "true" : "false") + ",\"display_width\":240,\"display_height\":135}";
+  return "{\"protocol\":1,\"model\":\"StickS3\",\"firmware\":\"pocketlab-0.1.1\",\"capabilities\":" + caps + ",\"max_message\":1024,\"imu_available\":" + (imuAvailable ? "true" : "false") + ",\"display_width\":240,\"display_height\":135}";
 }
 bool executeMessage(const char* data, size_t size) {
   if (!sessionActive || !connected.load() || generation.load() != activeGeneration) return false;
@@ -100,6 +102,10 @@ bool executeMessage(const char* data, size_t size) {
       lastIMU = millis(); sampling = true;
       payload = "{\"hz\":" + std::to_string(request.hz) + ",\"stream\":" + quote(stream) + "}"; break;
     case Command::imuStop: sampling = false; stream.clear(); discardUnsentIMU(); break;
+    case Command::battery:
+      payload = batteryPayload(M5.Power.getBatteryLevel());
+      if (payload.empty()) return send(errorResponse(request.id, "battery_unavailable", "battery reading unavailable"));
+      break;
     case Command::memory:
       payload = "{\"heap_free\":" + std::to_string(ESP.getFreeHeap()) + ",\"heap_min\":" + std::to_string(ESP.getMinFreeHeap()) + ",\"psram_free\":" + std::to_string(ESP.getFreePsram()) + ",\"tx_dropped\":" + std::to_string(dropped) + "}";
       Serial.printf("[MEMORY] heap_free=%u heap_min=%u heap_largest=%u psram_free=%u tx_dropped=%lu\n", ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(), ESP.getFreePsram(), static_cast<unsigned long>(dropped));
@@ -191,7 +197,7 @@ void setup() {
   pm1.begin(&M5.In_I2C);
   M5.Display.setRotation(1); M5.Display.setBrightness(100); M5.Display.setTextSize(2);
   M5.Display.fillScreen(TFT_BLACK); M5.Display.setTextColor(TFT_WHITE); M5.Display.setCursor(0, 0);
-  M5.Display.print("Pocket Lab\nv0.1 BLE ready");
+  M5.Display.print("Pocket Lab\nv0.1.1 BLE ready");
   imuAvailable = M5.Imu.isEnabled() && M5.Imu.getType() == m5::imu_bmi270;
   M5.Imu.setCalibration(0, 0, 0);
   rxQueue = xQueueCreateStatic(kQueueLimit, sizeof(Incoming), rxQueueStorage, &rxQueueControl);
@@ -205,7 +211,7 @@ void setup() {
   service->start();
   auto* advertising = BLEDevice::getAdvertising(); advertising->addServiceUUID(kServiceUUID);
   advertising->setScanResponse(true); advertising->start();
-  Serial.printf("[BOOT] pocketlab-0.1.0 imu_available=%d flash=%u psram=%u heap_free=%u\n", imuAvailable, ESP.getFlashChipSize(), ESP.getPsramSize(), ESP.getFreeHeap());
+  Serial.printf("[BOOT] pocketlab-0.1.1 imu_available=%d flash=%u psram=%u heap_free=%u\n", imuAvailable, ESP.getFlashChipSize(), ESP.getPsramSize(), ESP.getFreeHeap());
 }
 
 void loop() {

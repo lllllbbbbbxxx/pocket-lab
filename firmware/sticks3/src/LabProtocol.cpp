@@ -212,7 +212,7 @@ RequestResult decodeRequest(const JSON& j, Request& r) {
   r = Request{}; j.string(j.field(0, "id"), r.id);
   std::string command; j.string(j.field(0, "command"), command);
   struct Mapping { const char* name; Command command; };
-  static const Mapping mapping[] = {{"device.info", Command::info}, {"ping", Command::ping}, {"display.text", Command::text}, {"display.clear", Command::clear}, {"display.pixel", Command::pixel}, {"display.line", Command::line}, {"display.rect", Command::rect}, {"display.brightness", Command::brightness}, {"imu.start", Command::imuStart}, {"imu.stop", Command::imuStop}, {"device.memory", Command::memory}};
+  static const Mapping mapping[] = {{"device.info", Command::info}, {"ping", Command::ping}, {"display.text", Command::text}, {"display.clear", Command::clear}, {"display.pixel", Command::pixel}, {"display.line", Command::line}, {"display.rect", Command::rect}, {"display.brightness", Command::brightness}, {"imu.start", Command::imuStart}, {"imu.stop", Command::imuStop}, {"device.memory", Command::memory}, {"device.battery", Command::battery}};
   for (auto m : mapping) if (command == m.name) { r.command = m.command; break; }
   if (r.command == Command::unknown) return RequestResult::unsupported;
   int p = j.field(0, "payload"); bool valid = true;

@@ -68,10 +68,11 @@ def usage(kind):
 
 report = {"timestamp": stamp, "command": command, "exit_code": process.returncode, "source_sha256": source_hashes,
           "flash": usage("Flash"), "static_ram": usage("RAM"), "application_partition_bytes": None,
-          "partition_source": "Actual .pio/build/pocketlab-sticks3/partitions.bin (decoded below on successful build)",
+          "partition_source": "Actual partitions.bin alongside firmware.bin in selected build directory",
           "runtime_heap": "NOT RUN: no firmware uploaded or physical device opened", "hardware_tests": "NOT RUN"}
 if process.returncode == 0:
-    binary = project / ".pio/build/pocketlab-sticks3/firmware.bin"
+    build_dir = Path(environment.get("PLATFORMIO_BUILD_DIR", ".pio/build"))
+    binary = project / build_dir / "pocketlab-sticks3/firmware.bin"
     report["binary_bytes"] = binary.stat().st_size
     report["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     partition_bytes = binary.with_name("partitions.bin").read_bytes()
