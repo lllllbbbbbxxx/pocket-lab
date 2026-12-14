@@ -1,13 +1,21 @@
 import Foundation
 import Observation
 
-public enum CreationWhen: Equatable, Codable, Sendable { case buttonPressed(name: String), manual, shake(threshold: Double) }
-public enum TextBinding: Equatable, Codable, Sendable { case literal(String), number(prefix: String), elapsedTime }
-public enum CreationActionInput: Codable, Sendable { case none, stopwatch(StopwatchOperation), display(DisplayAction), text(TextBinding, color: DisplayColor), wait(seconds: Double), minimumCounter(Int) }
+public enum CreationWhen: Equatable, Codable, Sendable { case buttonPressed(name: String), manual, shake(threshold: Double), timer(seconds: Double, repeats: Bool) }
+public enum TextBinding: Equatable, Codable, Sendable { case literal(String), number(prefix: String), elapsedTime, value(NumberSource, prefix: String, suffix: String) }
+public enum CreationActionInput: Codable, Sendable {
+    case none, stopwatch(StopwatchOperation), display(DisplayAction), text(TextBinding, color: DisplayColor)
+    case wait(seconds: Double), minimumCounter(Int)
+    case random(Int, Int), delay(NumberSource), button(String, timeout: Double)
+    indirect case branch(NumberSource, NumericComparison, Int, then: CreationAction, otherwise: CreationAction)
+}
 public struct CreationAction: Codable, Sendable {
     public let blockID: BlockID
     public let input: CreationActionInput
-    public init(blockID: BlockID, input: CreationActionInput = .none) { self.blockID = blockID; self.input = input }
+    public let stepID: UUID? // Optional only for compatibility with unkeyed 0.3 actions.
+    public init(blockID: BlockID, input: CreationActionInput = .none, stepID: UUID? = nil) {
+        self.blockID = blockID; self.input = input; self.stepID = stepID
+    }
 }
 public struct CreationDefinition: Identifiable, Sendable {
     public let id: String
@@ -44,6 +52,7 @@ public enum CreationTemplates {
 
 @Observable @MainActor public final class CreationContext {
     public private(set) var counter: Int
+    let buttonGate = ButtonGate()
     private let now: () -> TimeInterval
     private var accumulated: TimeInterval = 0
     private var startedAt: TimeInterval?
@@ -115,6 +124,19 @@ public enum CreationError: Error, Equatable, LocalizedError {
 /// One foreground creation, one target, one connection generation and a bounded FIFO of trigger times.
 @Observable @MainActor public final class CreationRunner {
     public static let maximumPendingTriggers = 8
+    public static let maximumSteps = 16
+    public private(set) var currentStep: Int?
+    public private(set) var currentLabel: String?
+    public private(set) var failedStep: Int?
+    public private(set) var invalidStep: Int?
+    public private(set) var trace: [String] = []
+    public private(set) var confirmedActions: [CreationAction] = []
+    public private(set) var waitingButton: String?
+    public private(set) var missedTimerTicks = 0
+    public private(set) var timerFinished = false
+    @ObservationIgnored private var timedTrigger: Task<Void, Never>?
+    private let blocks = Dictionary(uniqueKeysWithValues: (BlockCatalog.standard + BlockCatalog.localActions).map { ($0.id, $0) })
+
     public private(set) var state: CreationState = .idle
     public private(set) var stopReason: CreationStopReason?
     public private(set) var failureReason: CreationFailureReason?
@@ -209,6 +231,8 @@ public enum CreationError: Error, Equatable, LocalizedError {
         context = CreationContext(now: now); startedExecutionCount = 0; completedExecutionCount = 0
         skippedExecutionCount = 0
         lastCompletedActionCount = 0; lastActionCount = candidate.actions.count
+        failedStep = nil; invalidStep = nil; trace = []; confirmedActions = []
+        missedTimerTicks = 0; timerFinished = false
         lastConfirmedDisplayAction = nil
         lastConfirmedText = nil; lastError = nil; failureReason = nil; stopReason = nil
         queuedTriggers.removeAll(); isExecuting = false
@@ -220,6 +244,18 @@ public enum CreationError: Error, Equatable, LocalizedError {
         }
         subscription = (adapter, observer)
         state = .running
+        if case .timer(let seconds, let repeats) = candidate.when {
+            timedTrigger = Task { @MainActor [weak self] in
+                repeat {
+                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                    guard !Task.isCancelled, let self, self.runID == token, self.state == .running else { return }
+                    guard self.bindingIsCurrent() else { self.stop(reason: .connectionChanged); return }
+                    if self.pendingTriggerCount == 0 { try? self.enqueue() }
+                    else { self.missedTimerTicks += 1 }
+                    if !repeats { self.timerFinished = true }
+                } while repeats
+            }
+        }
     }
 
     public func manualTrigger() throws {
@@ -243,6 +279,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
     }
 
     private func validate(_ candidate: CreationDefinition) throws -> any DeviceAdapter {
+        invalidStep = nil
+        if case .timer(let seconds, _) = candidate.when, !(0.5...3600).contains(seconds) {
+            throw CreationError.invalidDefinition("定时间隔需为 0.5 到 3600 秒")
+        }
         let adapter = try registry.adapter(for: candidate.targetID)
         guard adapter.state == .ready else { throw DeviceArchitectureError.notConnected(candidate.targetID) }
         if case .buttonPressed(let name) = candidate.when {
@@ -267,18 +307,62 @@ public enum CreationError: Error, Equatable, LocalizedError {
                 throw DeviceArchitectureError.busy
             }
         }
-        guard (1...8).contains(candidate.actions.count) else { throw CreationError.invalidDefinition("Do 需要 1…8 个动作") }
-        let validationContext = CreationContext()
-        for action in candidate.actions {
-            guard let block = (BlockCatalog.standard + BlockCatalog.localActions).first(where: { $0.id == action.blockID }),
-                  block.kind == .action || block.kind == .condition else { throw CreationError.invalidDefinition("Do 只能包含 Action / Condition 积木") }
-            try executor.validate(action.blockID, targetID: candidate.targetID,
-                                  input: resolved(action.input, context: validationContext), context: validationContext)
+        let actions = candidate.actions
+        let limit = actions.allSatisfy { $0.stepID != nil } ? Self.maximumSteps : 8
+        guard !actions.isEmpty, actions.count <= limit, actions.reduce(0, { $0 + $1.cost }) <= limit else {
+            throw CreationError.invalidDefinition("作品需要 1 到 \(limit) 个积木，分支两侧均计入")
         }
+        let validationContext = CreationContext()
+        var ranges: [UUID: ClosedRange<Int>] = [:]
+        var seen = Set<UUID>()
+        func validateStep(_ step: CreationAction, child: Bool) throws {
+            if let id = step.stepID, !seen.insert(id).inserted {
+                throw CreationError.invalidDefinition("步骤标识重复")
+            }
+            guard let block = blocks[step.blockID], block.kind == .action || block.kind == .condition else {
+                throw CreationError.invalidDefinition("请添加可执行的动作或判断")
+            }
+            if child && block.kind == .condition { throw CreationError.invalidDefinition("分支内请选择一个普通动作") }
+            if case .delay(let source) = step.input {
+                guard case .step(let id) = source, let range = ranges[id],
+                      range.lowerBound >= 1, range.upperBound <= 10 else {
+                    throw CreationError.invalidDefinition("等待需引用范围在 1 到 10 秒内的前序结果")
+                }
+            }
+            for bound in [ranges.mapValues(\.lowerBound), ranges.mapValues(\.upperBound)] {
+                let input = try resolved(step.input, context: validationContext, values: bound)
+                try executor.validate(step.blockID, targetID: candidate.targetID, input: input, context: validationContext)
+            }
+            if case .branch(_, _, _, let yes, let no) = step.input {
+                try validateStep(yes, child: true)
+                try validateStep(no, child: true)
+            }
+        }
+        for (i, step) in actions.enumerated() {
+            invalidStep = i + 1
+            try validateStep(step, child: false)
+            if let id = step.stepID, let range = step.outputRange { ranges[id] = range }
+        }
+        invalidStep = nil
         return adapter
     }
-    private func resolved(_ input: CreationActionInput, context: CreationContext) -> BlockInput {
+
+    private func resolved(_ input: CreationActionInput, context: CreationContext, values: [UUID: Int]) throws -> BlockInput {
+        func number(_ source: NumberSource) throws -> Int {
+            switch source {
+            case .counter: return context.counter
+            case .step(let id):
+                guard let result = values[id] else { throw CreationError.invalidDefinition("请重新选择前面步骤的数字结果") }
+                return result
+            }
+        }
         switch input {
+        case .random(let low, let high): return .random(low, high)
+        case .button(let name, let seconds): return .button(name, timeout: seconds)
+        case .delay(let source): return .wait(seconds: Double(try number(source)))
+        case .branch(let source, let op, let right, _, _): return .compare(try number(source), op, right)
+        case .text(.value(let source, let prefix, let suffix), let color):
+            return .displayText(text: prefix + String(try number(source)) + suffix, color: color)
         case .display(let action): return .display(action)
         case .none: return .none
         case .stopwatch(let operation): return .stopwatch(operation)
@@ -298,8 +382,13 @@ public enum CreationError: Error, Equatable, LocalizedError {
         case .event(let value):
             guard value.source.deviceID == definition.targetID, value.source.generation == boundGeneration else { return }
             switch (definition.when, value.event) {
-            case (.buttonPressed(let wanted), .buttonPressed(let button)):
-                guard advanceSequence(button.sequence), button.button == wanted else { return }
+            case (_, .buttonPressed(let button)):
+                guard advanceSequence(button.sequence) else { return }
+                if let waitingButton, waitingButton == button.button {
+                    context.buttonGate.press(button.button)
+                    return
+                }
+                guard case .buttonPressed(let wanted) = definition.when, button.button == wanted else { return }
                 do { try enqueue() } catch { /* overflow is already visible */ }
             case (.shake(let threshold), .acceleration(let sample)):
                 guard advanceMotionSequence(sample.sequence), sample.unit == "g" else { return }
@@ -399,18 +488,43 @@ public enum CreationError: Error, Equatable, LocalizedError {
             startedExecutionCount += 1; lastCompletedActionCount = 0; lastActionCount = definition.actions.count
             let runContext = context
             var skippedThisRound = false
+            var values: [UUID: Int] = [:]
+            trace = []; confirmedActions = []
+            var steps = Array(definition.actions.enumerated().map { ($0.offset + 1, "", $0.element) }.reversed())
+            lastActionCount = definition.actions.reduce(0) { $0 + ($1.blockID == .compare ? 2 : 1) }
             do {
-                for action in definition.actions {
+                while let (position, path, action) = steps.popLast() {
                     try verifyRun(run)
-                    let input = resolved(action.input, context: runContext)
+                    currentStep = position
+                    let label = "第 \(position) 步\(path) · \(blocks[action.blockID]?.name ?? action.blockID.rawValue)"
+                    currentLabel = label
+                    let input = try resolved(action.input, context: runContext, values: values)
+                    if case .button(let name, _) = input { waitingButton = name }
                     if lastCompletedActionCount == 0, action.blockID == .stopwatch {
                         runContext.triggerTime = triggerTime
                     }
                     defer { runContext.triggerTime = nil }
                     let result = try await executor.execute(action.blockID, targetID: definition.targetID, input: input, context: runContext)
                     try verifyRun(run)
+                    waitingButton = nil
                     lastCompletedActionCount += 1
-                    if result.output == .condition(false) {
+                    confirmedActions.append(action)
+                    var detail = ""
+                    switch result.output {
+                    case .number(let value), .counter(let value):
+                        if let id = action.stepID { values[id] = value }
+                        detail = " → \(value)" + (action.blockID == .waitForButton ? " ms" : "")
+                    case .condition(let matched):
+                        detail = matched ? " → 满足" : " → 不满足"
+                        if case .branch(_, _, _, let yes, let no) = action.input {
+                            steps.append((position, matched ? " · 满足时" : " · 否则", matched ? yes : no))
+                        }
+                    default:
+                        if case .displayText(let text, _) = input { detail = " → \(text)" }
+                        if case .wait(let seconds) = input { detail = " → \(seconds) s" }
+                    }
+                    trace.append(label + detail)
+                    if action.blockID == .counterAtLeast && result.output == .condition(false) {
                         skippedExecutionCount += 1
                         skippedThisRound = true
                         break
@@ -433,6 +547,7 @@ public enum CreationError: Error, Equatable, LocalizedError {
                     default: break
                     }
                 }
+                currentStep = nil; currentLabel = nil
                 if !skippedThisRound { completedExecutionCount += 1 }
                 isExecuting = false
             } catch {
@@ -451,6 +566,10 @@ public enum CreationError: Error, Equatable, LocalizedError {
         if Task.isCancelled { throw CreationError.cancelled }
     }
     private func stopWork() {
+        timedTrigger?.cancel()
+        timedTrigger = nil
+        context.buttonGate.cancel()
+        waitingButton = nil; currentStep = nil; currentLabel = nil
         refreshTimer?.cancel()
         refreshTimer = nil
         liveColor = nil
@@ -471,6 +590,9 @@ public enum CreationError: Error, Equatable, LocalizedError {
     }
     private func fail(_ error: Error, reason: CreationFailureReason) {
         startIntent &+= 1; pendingTargetID = nil
-        stopWork(); state = .failed; failureReason = reason; stopReason = nil; lastError = error.localizedDescription
+        let label = reason == .actionFailed ? currentLabel : nil
+        failedStep = reason == .actionFailed ? currentStep : nil
+        stopWork(); state = .failed; failureReason = reason; stopReason = nil
+        lastError = (label.map { $0 + " · " } ?? "") + error.localizedDescription
     }
 }

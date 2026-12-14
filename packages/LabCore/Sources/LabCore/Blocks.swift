@@ -2,6 +2,7 @@ import Foundation
 import Observation
 
 public enum BlockID: String, CaseIterable, Hashable, Codable, Sendable {
+    case randomNumber, compare, waitForButton
     case stopwatch, elapsedTime
     case drawPixel, drawLine, drawRectangle, setBrightness
     case displayText, clearDisplay, buttonEvents, startAcceleration, stopAcceleration, incrementCounter, wait, counterAtLeast
@@ -29,8 +30,10 @@ public struct BlockDefinition: Identifiable, Sendable {
     public let errorDescriptions: [String]
 }
 public enum StopwatchOperation: String, CaseIterable, Codable, Sendable { case start, pause, reset, toggle }
-public enum BlockInput: Sendable { case none, stopwatch(StopwatchOperation), display(DisplayAction), displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
-public enum BlockOutput: Equatable, Sendable { case elapsedTime(TimeInterval), completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
+public enum BlockInput: Sendable {
+    case random(Int, Int), compare(Int, NumericComparison, Int), button(String, timeout: Double)
+    case none, stopwatch(StopwatchOperation), display(DisplayAction), displayText(text: String, color: DisplayColor), sampleRate(Int), wait(seconds: Double), minimumCounter(Int) }
+public enum BlockOutput: Equatable, Sendable { case number(Int), elapsedTime(TimeInterval), completed, observingButtons, sampling(hz: Int), counter(Int), condition(Bool) }
 public struct BlockResult: Sendable {
     public let blockID: BlockID
     public let targetID: UUID
@@ -43,7 +46,7 @@ public enum BlockCatalog {
             requiredCapabilities: [], executionLocations: [.app], constraints: ["仅读取当前作品，未开始时为零"],
             resultDescription: "返回已计时的秒数", errorDescriptions: ["目标未注册", "缺少上下文", "输入不匹配", "操作已取消"])
     ]
-    public static let localActions: [BlockDefinition] = [
+    public static let localActions: [BlockDefinition] = logic + [
         BlockDefinition(id: .stopwatch, name: "秒表", description: "开始或继续、暂停、重置或切换计时。", category: "手机控制", kind: .action,
             input: [BlockField(name: "operation", type: "StopwatchOperation", description: "秒表操作", required: true)],
             output: [], requiredCapabilities: [], executionLocations: [.app], constraints: ["作品停止时暂停，切换时从零开始新一轮"],
@@ -110,6 +113,18 @@ public enum BlockCatalog {
     public func execute(_ blockID: BlockID, targetID: UUID, input: BlockInput = .none,
                         context: CreationContext? = nil) async throws -> BlockResult {
         try validate(blockID, targetID: targetID, input: input, context: context)
+        switch input {
+        case .random(let low, let high):
+            return BlockResult(blockID: blockID, targetID: targetID, output: .number(Int.random(in: low...high)))
+        case .compare(let left, let op, let right):
+            return BlockResult(blockID: blockID, targetID: targetID, output: .condition(op.matches(left, right)))
+        case .button(let name, let timeout):
+            guard let context else { throw CreationError.notRunning }
+            let elapsed = try await context.buttonGate.wait(name, timeout: timeout)
+            try CapabilityValidation.checkCancellation()
+            return BlockResult(blockID: blockID, targetID: targetID, output: .number(elapsed))
+        default: break
+        }
         if blockID == .stopwatch, let context, case .stopwatch(let operation) = input {
             context.controlStopwatch(operation)
             return BlockResult(blockID: blockID, targetID: targetID, output: .completed)
@@ -140,6 +155,24 @@ public enum BlockCatalog {
     func validate(_ blockID: BlockID, targetID: UUID, input: BlockInput, context: CreationContext?) throws {
         try CapabilityValidation.checkCancellation()
         let adapter = try registry.adapter(for: targetID)
+        switch blockID {
+        case .randomNumber:
+            guard case .random(let low, let high) = input,
+                  low >= -9999, low <= high, high <= 9999 else {
+                throw DeviceArchitectureError.invalidParameter("随机整数需在 -9999 到 9999 之间，起点不能大于终点")
+            }
+            return
+        case .compare:
+            guard case .compare = input else { throw DeviceArchitectureError.invalidParameter("请选择两个数字进行比较") }
+            return
+        case .waitForButton:
+            guard case .button(let name, let seconds) = input, (1...30).contains(seconds), context != nil else {
+                throw DeviceArchitectureError.invalidParameter("等待按键需要作品，超时需为 1 到 30 秒")
+            }
+            guard adapter.capabilities.buttons?.names.contains(name) == true else { throw CreationError.unsupportedTrigger(name) }
+            return
+        default: break
+        }
         if blockID == .stopwatch || blockID == .elapsedTime {
             guard context != nil else { throw DeviceArchitectureError.invalidParameter("秒表需要作品上下文") }
             switch (blockID, input) {
