@@ -1,4 +1,4 @@
-# Pocket Lab V0.4 组合创作
+# Pocket Lab V0.4.1 组合创作与设备电量
 
 <img src="docs/brand/pocketlab-logo-horizontal.png" alt="Pocket Lab" width="560">
 
@@ -6,7 +6,9 @@
 
 **在「作品 → 填入示例」里试试电子骰子、反应力挑战和运动挑战。** 选择模拟设备可直接体验。试完点「停止」，展开步骤修改范围、判断或文字，再保存到本机。也可以从空白草稿开始，用前面步骤的数字来显示、等待或判断。
 
-本分支基于本地 `v0.3.3`，沿用 StickS3 现有固件。参见 [V0.4 操作、执行轨迹及测试边界](docs/evidence/v0.4-validation.md)、[历史绘图作品说明](docs/creations-v03.md) 和 [V0.3 验证记录](docs/evidence/v0.3-validation.md)。
+**连接支持电量的设备后，顶部会显示估算电量。** 在「作品 → 添加动作 → 数字与判断」选「读取电量」，可以显示百分比或用它判断电量是否过低。StickS3 需要固件 0.1.1 才能上报电量，0.1.0 仍可使用原有功能。参见[电量使用与真机验证记录](docs/evidence/battery-validation.md)。
+
+更多说明见 [V0.4 操作、执行轨迹及测试边界](docs/evidence/v0.4-validation.md)、[历史绘图作品说明](docs/creations-v03.md) 和 [V0.3 验证记录](docs/evidence/v0.3-validation.md)。
 
 V0.2 的 App 0.2.0/build3 已装到真实 iPhone，按键作品、计数器、原实验功能和超过 60 秒的运动采集已经由用户现场验证，详见 [V0.2 记录](docs/evidence/v0.2-validation.md)。V0.3 核心与模拟器结果单独记录；不能将旧版真机结论直接算作新版通过。
 
